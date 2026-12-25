@@ -38,6 +38,21 @@ jobs:
         working-directory: examples/order
         run: zig build test
 
+  postgres:
+    name: Test with PostgreSQL
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Zig
+        run: tools/install_zig.sh "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Install PostgreSQL
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends postgresql
+      - name: Test against a server
+        run: test/postgres.sh --summary all
+      - name: Ship the example's order through a restart
+        run: test/postgres.sh example
+
   prove:
     name: Proofs
     runs-on: ubuntu-26.04

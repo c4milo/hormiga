@@ -25,7 +25,7 @@ pub fn add(b: *std.Build, step: *std.Build.Step, options: Options) void {
     const system = create(b, options, b.path("test/test.zig"));
     system.addImport("world", world);
     system.addImport("workflows", workflows);
-    if (options.postgres) |postgres| add_postgres(b, step, options, .{ .postgres = postgres, .world = world, .workflows = workflows });
+    if (options.postgres) |postgres| add_postgres(b, step, options, .{ .postgres = postgres, .world = world, .workflows = workflows }, filters);
     const program = b.addTest(.{ .name = "test", .root_module = system, .filters = filters });
     step.dependOn(&b.addRunArtifact(program).step);
 }
@@ -39,8 +39,8 @@ fn create(b: *std.Build, options: Options, root: std.Build.LazyPath) *std.Build.
 const PostgresModules = struct { postgres: *std.Build.Module, world: *std.Build.Module, workflows: *std.Build.Module };
 
 /// `test` runs the tests that need no server, and compiles the others. `test-postgres` runs those.
-fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules: PostgresModules) void {
-    const units = b.addTest(.{ .name = "postgres", .root_module = modules.postgres });
+fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules: PostgresModules, filters: []const []const u8) void {
+    const units = b.addTest(.{ .name = "postgres", .root_module = modules.postgres, .filters = filters });
     step.dependOn(&b.addRunArtifact(units).step);
 
     const socket = b.option([]const u8, "postgres-socket", "The directory of the Unix socket of a server, for test-postgres");
@@ -52,7 +52,7 @@ fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules:
     system.addImport("hormiga_postgres", modules.postgres);
     system.addOptions("settings", settings);
     postgres_build.import_trompa(b, system);
-    const program = b.addTest(.{ .name = "postgres-server", .root_module = system });
+    const program = b.addTest(.{ .name = "postgres-server", .root_module = system, .filters = filters });
     step.dependOn(&program.step);
     const server_step = b.step("test-postgres", "Run the tests of hormiga_postgres against a server (needs -Dpostgres-socket)");
     const run = &b.addRunArtifact(program).step;

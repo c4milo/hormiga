@@ -23,6 +23,8 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
         wake_token: u64 = 0,
 
         pub const Error = ClientQueries.Error;
+        /// The most workflows of one engine.
+        pub const known_max = limits.known_max;
 
         const Take = take_query.Take(Client, ClientQueries);
         const Start = OrElse(One(statements.StartWorkflow, storage.Started, started), .exists);

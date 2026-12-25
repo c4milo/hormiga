@@ -17,5 +17,6 @@ pub const schema_versions = statements_module.schema_versions;
 pub const Migrations = trompa_rotor.SchemaVersions(&schema_versions, .{ .table = "hormiga_versions" });
 
 test {
+    _ = @import("queries.zig");
     _ = @import("rows.zig");
 }

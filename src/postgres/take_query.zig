@@ -8,6 +8,9 @@ const statements = @import("statements.zig");
 
 const storage = hormiga.storage;
 
+/// The fence of the first process that takes a workflow.
+const fence_first = 1;
+
 /// The workflow, and then its steps. When nothing is due, the time at which something is.
 pub fn Take(comptime Client: type, comptime ClientQueries: type) type {
     return struct {
@@ -58,7 +61,7 @@ fn poll(take: anytype) ?@TypeOf(take.*).WaitResult {
     if (take.query == .new) ask_workflow(take);
     if (take.query == .workflow) {
         const found = take.query.workflow.wait_poll() orelse return null;
-        if (found catch |err| return err) |workflow| ask_steps(take, &workflow) else ask_next_due(take);
+        if (go_on(take, found catch |err| return err)) |taken| return taken;
     }
     if (take.query == .next_due) {
         const due = take.query.next_due.wait_poll() orelse return null;
@@ -86,8 +89,23 @@ fn ask_workflow(take: anytype) void {
     }, take.request) };
 }
 
-fn ask_steps(take: anytype, workflow: *const rows.Head) void {
+/// Asks the second query, or gives the answer when none is needed.
+fn go_on(take: anytype, found: ?rows.Head) ?storage.Taken {
+    const workflow = found orelse {
+        ask_next_due(take);
+        return null;
+    };
     workflow.write(take.record);
+    if (workflow.fence != fence_first) {
+        ask_steps(take);
+        return null;
+    }
+    // No process had the workflow before, so no step is saved and none is on its way.
+    take.record.step_count = 0;
+    return .taken;
+}
+
+fn ask_steps(take: anytype) void {
     take.query = .{ .steps = .init(take.client, .{
         .kind = take.record.kind.slice(),
         .workflow_id = rows.uuid_of(take.record.id),

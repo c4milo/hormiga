@@ -13,6 +13,7 @@ const Scheduler = @import("scheduler.zig").Scheduler;
 pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
     comptime storage_module.check(Storage);
     comptime check_workflows(workflows);
+    comptime check_count(Storage, workflows.len);
     return struct {
         const Self = @This();
         const KeepCall = storage_port.Call(Storage, "keep", storage_port.Keep, storage_module.Held);
@@ -197,6 +198,12 @@ fn largest(comptime workflows: []const type, comptime name: []const u8) usize {
 fn check_known(comptime workflows: []const type, comptime Workflow: type) void {
     for (workflows) |other| if (other == Workflow) return;
     @compileError("the engine does not have the workflow '" ++ Workflow.kind ++ "'");
+}
+
+/// A storage can have a limit of its own, as `known_max`.
+fn check_count(comptime Storage: type, comptime count: usize) void {
+    if (@hasDecl(Storage, "known_max") and count > Storage.known_max)
+        @compileError(@typeName(Storage) ++ " takes fewer workflows in one engine, see its `known_max`");
 }
 
 fn check_workflows(comptime workflows: []const type) void {

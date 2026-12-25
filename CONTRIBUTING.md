@@ -21,6 +21,15 @@ zig build test
 The first command runs the tests, the lint and the format check. `zig build test -Dtest-filter="crash"` runs
 only the tests with that text in their name.
 
+After a change to `src/postgres/` or to what a storage must do, also run the tests that need a server. The script starts
+one of its own, and removes it. You need the programs of PostgreSQL 15 or later. If the script does not find them, give
+their directory in `HORMIGA_POSTGRES_BIN`:
+
+```sh
+test/postgres.sh
+test/postgres.sh example
+```
+
 After a change to `src/key.zig`, `src/retry.zig` or `src/memory/`, also run the proofs. They take about two
 minutes on Linux, and the first run fetches [sapo](https://github.com/c4milo/sapo) and its checker:
 
@@ -58,6 +67,7 @@ zig build prove -Dsapo
 | `src/*_proofs.zig` | The proofs, for `zig build prove -Dsapo` |
 | [src/storage.zig](src/storage.zig) and [src/storage_port.zig](src/storage_port.zig) | What a storage must do, and how the engine calls it |
 | [src/memory/](src/memory) | The storage in memory |
+| [src/postgres/](src/postgres) | The storage in PostgreSQL. Its SQL is in `sql/` |
 | [test/](test) | The tests with whole workflows, and the crashes |
 | [examples/order/](examples/order) | A whole program, which the README shows |
 | [build/](build) and [tools/](tools) | The steps of the build, the linters, and the install script of CI |

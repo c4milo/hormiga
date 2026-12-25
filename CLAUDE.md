@@ -34,6 +34,8 @@ uses it.
 - A commit message is a Conventional Commit, with a subject of 72 columns or fewer and a body of 100 words or
   fewer that says why. It names no AI tool.
 - Run `zig build prove -Dsapo` too after a change to `src/key.zig`, `src/retry.zig` or `src/memory/`.
+- Run `test/postgres.sh` too after a change to `src/postgres/`, `src/storage.zig` or `test/`.
+- A version of the tables in `src/postgres/sql/` that a release has never changes. A change is a new file.
 - Run `zig build test` before each commit, and `zig build test` in `examples/order/` when the public names or
   the README's example change.
 

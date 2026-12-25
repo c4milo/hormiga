@@ -14,6 +14,8 @@ pub const Shop = struct {
     out: *std.Io.Writer,
     post_answers: bool = false,
     is_done: bool = false,
+    /// Whether the bank has a call without an answer. The first program crashes there.
+    is_charging: bool = false,
 
     pub fn find_price(shop: *Shop, run: *Run, books: u32) Call {
         return .{ .shop = shop, .run = run, .work = .{ .find_price = books } };
@@ -57,7 +59,10 @@ const Call = struct {
         // The key is the same each time that this step runs, so the bank takes the money once.
         switch (call.work) {
             .find_price => |books| call.shop.print("ask for the price of {d} books\n", .{books}),
-            .charge => |cents| call.shop.print("ask the bank for {d} cents, key {s}\n", .{ cents, call.run.key() }),
+            .charge => |cents| {
+                call.shop.is_charging = true;
+                call.shop.print("ask the bank for {d} cents, key {s}\n", .{ cents, call.run.key() });
+            },
             .send => |customer| call.shop.print("ask the post to send the parcel to {s}\n", .{customer}),
         }
         return null;

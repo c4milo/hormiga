@@ -26,12 +26,13 @@ continues where it stopped. This technique is called *durable execution*.
 </picture>
 
 > [!WARNING]
-> Hormiga is new and not ready for production. Its only storage today is in memory, so jobs do not survive a
-> restart yet. PostgreSQL is next. Until version 1.0, names and the saved format can change.
+> Hormiga is new and not ready for production. It keeps jobs in PostgreSQL, or in memory for tests. Until version
+> 1.0, names and the saved format can change.
 
 **Contents:** [Why](#why-you-might-need-it) · [Try it](#try-it) · [Concepts](#concepts) ·
 [Guarantees](#what-hormiga-guarantees) · [Install](#install) · [Write a workflow](#write-a-workflow) ·
-[Rules](#rules-for-a-workflow) · [Run it](#run-it) · [Limits](#limits) · [Storages](#write-a-storage) ·
+[Rules](#rules-for-a-workflow) · [Run it](#run-it) · [PostgreSQL](#keep-workflows-in-postgresql) · [Limits](#limits) ·
+[Storages](#write-a-storage) ·
 [Testing](#how-it-is-tested) · [Status](#status)
 
 ## Why you might need it
@@ -96,6 +97,9 @@ Two things to notice:
 
 - The second program does not ask for the price again. It reads the saved one.
 - The bank gets the same key twice. A bank that supports such keys sees one payment, not two.
+
+This example keeps its workflows in memory, and only plays the crash. To see a program end for real, run the same
+workflow [with PostgreSQL](#keep-workflows-in-postgresql).
 
 ## Concepts
 
@@ -224,7 +228,8 @@ for (order.parcels) |parcel| {
 }
 ```
 
-A name has 1 to 64 bytes and no slash. A step cannot start inside another step.
+A name has 1 to 64 bytes and no slash. PostgreSQL also needs it to be UTF-8 text without a zero byte. A step cannot
+start inside another step.
 
 ### What an input or a result can be
 
@@ -275,6 +280,8 @@ _ = try await(engine.start(ShipOrder, order_id, .{ .customer = "Ada", .books = 3
 const next_ms = engine.poll(now_ms);
 ```
 
+The memory storage loses its workflows when the program ends, so use it for tests.
+
 ### Watch it
 
 `observe` hears what happens. Turn these events into log lines, metrics and alerts:
@@ -300,6 +307,61 @@ If your program ends without this, they wait until the lease ends.
 Leases end at a point in time, so the clocks of your hosts should agree to within a few seconds. A wrong clock
 can make two processes work on one workflow. The storage still accepts the results of only one.
 
+## Keep workflows in PostgreSQL
+
+The module `hormiga_postgres` keeps workflows in PostgreSQL 15 or later, through
+[trompa](https://github.com/c4milo/trompa). Its queries run on your event loop, a
+[rotor](https://github.com/c4milo/rotor) loop, and block no thread. Ask for it in `build.zig`:
+
+```zig
+const hormiga = b.dependency("hormiga", .{ .target = target, .optimize = optimize, .postgres = true });
+for ([_][]const u8{ "hormiga", "hormiga_postgres", "trompa", "trompa_rotor", "rotor" }) |name|
+    exe.root_module.addImport(name, hormiga.module(name));
+```
+
+If your program has a trompa of its own, call `use_trompa` of Hormiga's `build.zig`, so that both use the same one.
+
+Then give the engine this storage:
+
+```zig
+const Client = trompa_rotor.Client(.{ .statements = &hormiga_postgres.statements });
+const Queries = hormiga_postgres.Queries(Client);
+const Storage = hormiga_postgres.Storage(Client, Queries);
+const Engine = hormiga.Engine(Storage, &.{ShipOrder});
+
+// Makes the tables, or brings them up to date. It does nothing when they are.
+if (try hormiga_postgres.Migrations.run(&client, .migrate, .fromSeconds(60)) != .version) return error.MigrationFailed;
+
+var storage: Storage = .{ .client = &client };
+```
+
+Each event of the client goes to `Queries.take`, and the engine gets its next poll after that. The whole loop is in
+[postgres.zig](examples/order/src/postgres.zig) of the example, which you can run against a server of your own:
+
+```sh
+cd examples/order
+export DATABASE_URL='postgres://postgres:ant@localhost:5432/postgres?sslmode=disable'
+zig build -Dpostgres run-postgres -- crash
+zig build -Dpostgres run-postgres
+```
+
+The first program ends while the bank works. The second one waits up to 30 seconds for the lease to end, and then
+goes on without a new price.
+
+Good to know:
+
+- **The client needs room for each run.** A run can have two queries at once, so give `trompa_rotor.Client` a `requests`
+  of at least `2 * runs_max + 2`, plus your own queries. Its default of 64 fits the default 16 runs. A full client
+  reports `QueueFull`, and the workflow then waits until its lease ends.
+- **The tables** are `durable_workflows`, `durable_steps` and `hormiga_versions`, in the first schema of the search path.
+  With a migration tool of your own, run the SQL of `hormiga_postgres.schema_versions` in its place.
+- **A failed call** reaches `observe` as `storage_failed`. `DatabaseUnavailable` goes away with time, such as during a
+  restart of the server. `DatabaseRefused` needs you: often the tables are missing, or the user may not write to them.
+- **A row that a person changed** to something that Hormiga cannot read gives `Malformed`, again after each lease. The event
+  does not name the workflow. It is the one whose `fence` grows while its `last_step` stays the same.
+- **Several processes** can share the tables. Each one skips a workflow that another one is changing.
+- **Ended workflows stay** until you delete them. A look for work does not read them.
+
 ## Limits
 
 The numbers are first choices, and no measurement stands behind them yet. All are in
@@ -312,6 +374,7 @@ The numbers are first choices, and no measurement stands behind them yet. All ar
 | Lease | 30 seconds |
 | Steps in one workflow | 64 |
 | One input or one result | 4 KiB of JSON |
+| One query to PostgreSQL | 5 seconds, with the wait for a connection. `Storage.timeout` changes it |
 | Memory | About 540 KiB for each workflow that runs at the same time, 16 of them by default |
 
 ## Write a storage
@@ -336,6 +399,9 @@ its lease therefore cannot overwrite the work of the process that came after it.
 
 After each crash and each failure, the saved result must match what the outside services did.
 
+`test/postgres.sh` does all of this again with a real PostgreSQL server. It also holds one process up in the middle of
+a write while another one comes, ends connections, and hides the tables.
+
 `zig build prove -Dsapo` goes further for the small rules on which the rest stands. [sapo](https://github.com/c4milo/sapo)
 checks these for every input inside a stated bound, and not only for examples:
 
@@ -343,13 +409,13 @@ checks these for every input inside a stated bound, and not only for examples:
 - the wait before a new try never overflows and never passes 30 seconds;
 - in the storage in memory, a write with an old fence changes nothing, and a saved result never changes.
 
-The bounds are at the top of each `src/*_proofs.zig`. How two processes take turns is tested, and not proved yet.
+The bounds are at the top of each `src/*_proofs.zig`. How two processes take turns, and
+the storage in PostgreSQL, are tested and not proved yet.
 
 ## Status
 
-Hormiga works in memory, and has no release yet. Still missing:
+Hormiga works with PostgreSQL and in memory, and has no release yet. Still missing:
 
-- a storage that survives a restart. PostgreSQL is next;
 - a call that reads the result of a finished workflow;
 - the deletion of old workflows;
 - a formal model of how processes hand a workflow over.
