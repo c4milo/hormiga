@@ -4,17 +4,17 @@
 -- step is saved.
 WITH held AS (
   SELECT kind, id
-  FROM workflows
+  FROM hormiga_workflows
   WHERE kind = $1 AND id = $2 AND fence = $3 AND ended IS NULL
   FOR UPDATE
 ), saved AS (
-  INSERT INTO workflow_steps (kind, workflow_id, name, step_id, finished, result, refusal)
+  INSERT INTO hormiga_steps (kind, workflow_id, name, step_id, finished, result, refusal)
   SELECT held.kind, held.id, $4, $5, $6, $7, $8
   FROM held
   ON CONFLICT DO NOTHING
   RETURNING kind, workflow_id
 ), counted AS (
-  UPDATE workflows AS workflow
+  UPDATE hormiga_workflows AS workflow
   SET waits = 0, attempts = 0, last_error = '', last_step = $6
   FROM saved
   WHERE workflow.kind = saved.kind AND workflow.id = saved.workflow_id

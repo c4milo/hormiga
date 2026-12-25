@@ -85,7 +85,7 @@ test "two processes that take at once get two workflows" {
     defer gpa.destroy(records);
     try start(&storages[0], slow_id, 10);
     try start(&storages[0], other_id, 20);
-    try sleep_in("UPDATE", "workflows", "id");
+    try sleep_in("UPDATE", "hormiga_workflows", "id");
 
     var slow = storages[0].take(look(30), &records[0]);
     try hold_up(&slow);
@@ -115,7 +115,7 @@ test "a save that waits for a new lease is refused" {
     try start(&storages[0], slow_id, 10);
     var take = storages[0].take(look(10), &records[0]);
     try std.testing.expectEqual(.taken, try finish(first, &take));
-    try sleep_in("UPDATE", "workflows", "id");
+    try sleep_in("UPDATE", "hormiga_workflows", "id");
 
     // The next process has the row, and its new fence is not committed yet.
     var next = storages[0].take(look(200), &records[1]);
@@ -134,7 +134,7 @@ test "no process takes a workflow while a step of it is saved" {
     try start(&storages[0], slow_id, 10);
     var take = storages[0].take(look(10), &records[0]);
     try std.testing.expectEqual(.taken, try finish(first, &take));
-    try sleep_in("INSERT", "workflow_steps", "workflow_id");
+    try sleep_in("INSERT", "hormiga_steps", "workflow_id");
 
     // The lease has ended, but the save came first.
     var save = storages[0].save_step(records[0].lease(), charged(200));
@@ -154,7 +154,7 @@ test "a connection that ends in a save saves nothing, and the next save works" {
     try start(&storages[0], slow_id, 10);
     var take = storages[0].take(look(10), &records[0]);
     try std.testing.expectEqual(.taken, try finish(first, &take));
-    try sleep_in("INSERT", "workflow_steps", "workflow_id");
+    try sleep_in("INSERT", "hormiga_steps", "workflow_id");
 
     var save = storages[0].save_step(records[0].lease(), charged(20));
     try hold_up(&save);
@@ -170,14 +170,14 @@ test "a warning of a trigger does not make a save fail" {
     var storages = try open_both();
     try second.execute(drop_hook ++
         "CREATE FUNCTION hormiga_test_hook() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE WARNING 'seen'; RETURN NEW; END $$;" ++
-        "CREATE TRIGGER hormiga_test_hook AFTER INSERT ON workflows FOR EACH ROW EXECUTE FUNCTION hormiga_test_hook();");
+        "CREATE TRIGGER hormiga_test_hook AFTER INSERT ON hormiga_workflows FOR EACH ROW EXECUTE FUNCTION hormiga_test_hook();");
     try start(&storages[0], slow_id, 10);
 }
 
 test "a query that takes too long gives an error in time" {
     var storages = try open_both();
     try start(&storages[0], slow_id, 10);
-    try sleep_in("UPDATE", "workflows", "id");
+    try sleep_in("UPDATE", "hormiga_workflows", "id");
     const records = try new_records();
     defer gpa.destroy(records);
     storages[0].timeout = .fromMilliseconds(100);
@@ -187,10 +187,10 @@ test "a query that takes too long gives an error in time" {
 
 test "tables that are not there are an error, and not a crash" {
     var storages = try open_both();
-    try second.execute("ALTER TABLE workflows RENAME TO hidden_workflows");
+    try second.execute("ALTER TABLE hormiga_workflows RENAME TO hidden_workflows");
     var refused = storages[0].start(.{ .kind = kind, .id = slow_id, .version = 1, .input = "{}", .now_ms = 10 });
     const answer = finish(first, &refused);
-    try second.execute("ALTER TABLE hidden_workflows RENAME TO workflows");
+    try second.execute("ALTER TABLE hidden_workflows RENAME TO hormiga_workflows");
     try std.testing.expectError(error.DatabaseRefused, answer);
     try start(&storages[0], slow_id, 10);
 }
@@ -201,7 +201,7 @@ test "a call that the program stops still gives its result" {
     is_new.wait_stop();
     try std.testing.expectError(error.Stopped, finish(first, &is_new));
 
-    try sleep_in("INSERT", "workflows", "id");
+    try sleep_in("INSERT", "hormiga_workflows", "id");
     var is_running = storages[0].start(.{ .kind = kind, .id = slow_id, .version = 1, .input = "{}", .now_ms = 10 });
     try hold_up(&is_running);
     is_running.wait_stop();
@@ -235,19 +235,19 @@ test "the largest workflow comes back whole" {
 
 /// The index has the workflows that have not ended, and nothing else.
 fn uses_index(row: anytype) bool {
-    return std.mem.find(u8, row.plan.text, "\"Index Name\": \"workflows_due\"") != null;
+    return std.mem.find(u8, row.plan.text, "\"Index Name\": \"hormiga_workflows_due\"") != null;
 }
 
 test "a look for work does not read the workflows that have ended" {
     _ = try open_both();
     try first.execute(
-        \\INSERT INTO workflows (kind, id, version, input, started, due, last_step, ended, result)
+        \\INSERT INTO hormiga_workflows (kind, id, version, input, started, due, last_step, ended, result)
         \\SELECT 'ship order', gen_random_uuid(), 1, '{}', to_timestamp(n), to_timestamp(n), to_timestamp(n), to_timestamp(n), '{}'
         \\FROM generate_series(1, 20000) AS n;
-        \\INSERT INTO workflows (kind, id, version, input, started, due, last_step)
+        \\INSERT INTO hormiga_workflows (kind, id, version, input, started, due, last_step)
         \\SELECT 'ship order', gen_random_uuid(), 1, '{}', to_timestamp(n), to_timestamp(n), to_timestamp(n)
         \\FROM generate_series(1, 100) AS n;
-        \\ANALYZE workflows;
+        \\ANALYZE hormiga_workflows;
     );
     const kinds = [_][]const u8{kind};
     const versions = [_]i64{1};

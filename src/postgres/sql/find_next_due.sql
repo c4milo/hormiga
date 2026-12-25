@@ -2,7 +2,7 @@
 -- When the next workflow is due that this process can run. A row that is due now is one that another process
 -- had locked, and that process gives it a new time.
 SELECT due
-FROM workflows
+FROM hormiga_workflows
 WHERE ended IS NULL
   AND due > $3
   AND (kind, version) IN (SELECT known.kind, known.version FROM unnest($1::text[], $2::int8[]) AS known (kind, version))

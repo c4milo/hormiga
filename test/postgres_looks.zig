@@ -6,9 +6,9 @@ const trompa = @import("trompa");
 pub const FindSaved = trompa.Statement(
     \\SELECT input, ended IS NOT NULL AS is_ended, coalesce(result::text, refusal, '') AS outcome, refusal IS NOT NULL AS is_refused,
     \\  fence, due, attempts, last_error,
-    \\  (SELECT count(*) FROM workflow_steps WHERE kind = $1 AND workflow_id = $2) AS steps,
-    \\  EXISTS (SELECT FROM workflow_steps WHERE kind = $1 AND workflow_id = $2 AND refusal IS NOT NULL) AS has_refusal
-    \\FROM workflows WHERE kind = $1 AND id = $2
+    \\  (SELECT count(*) FROM hormiga_steps WHERE kind = $1 AND workflow_id = $2) AS steps,
+    \\  EXISTS (SELECT FROM hormiga_steps WHERE kind = $1 AND workflow_id = $2 AND refusal IS NOT NULL) AS has_refusal
+    \\FROM hormiga_workflows WHERE kind = $1 AND id = $2
 , struct { kind: []const u8, id: trompa.Uuid }, struct {
     input: trompa.Json,
     is_ended: bool,

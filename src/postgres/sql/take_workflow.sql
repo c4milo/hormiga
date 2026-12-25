@@ -3,7 +3,7 @@
 -- change is locked, and this statement skips it.
 WITH first_due AS (
   SELECT kind, id
-  FROM workflows
+  FROM hormiga_workflows
   WHERE ended IS NULL
     AND due <= $3
     AND (kind, version) IN (SELECT known.kind, known.version FROM unnest($1::text[], $2::int8[]) AS known (kind, version))
@@ -11,7 +11,7 @@ WITH first_due AS (
   LIMIT 1
   FOR UPDATE SKIP LOCKED
 )
-UPDATE workflows AS workflow
+UPDATE hormiga_workflows AS workflow
 SET fence = workflow.fence + 1, due = $4
 FROM first_due
 WHERE workflow.kind = first_due.kind AND workflow.id = first_due.id

@@ -1,6 +1,6 @@
 -- The tables of hormiga's storage. A version that a database has never changes: a change is a new file.
 
-CREATE TABLE workflows (
+CREATE TABLE hormiga_workflows (
   kind text NOT NULL,
   id uuid NOT NULL,
   -- The version of the function that runs it.
@@ -26,9 +26,9 @@ CREATE TABLE workflows (
 );
 
 -- Each process looks here for work, so ended workflows are not in it.
-CREATE INDEX workflows_due ON workflows (due) WHERE ended IS NULL;
+CREATE INDEX hormiga_workflows_due ON hormiga_workflows (due) WHERE ended IS NULL;
 
-CREATE TABLE workflow_steps (
+CREATE TABLE hormiga_steps (
   kind text NOT NULL,
   workflow_id uuid NOT NULL,
   name text NOT NULL,
@@ -40,6 +40,6 @@ CREATE TABLE workflow_steps (
   refusal text,
   -- The first save of a step wins. Two steps with one name and no ID are the same step.
   UNIQUE NULLS NOT DISTINCT (kind, workflow_id, name, step_id),
-  FOREIGN KEY (kind, workflow_id) REFERENCES workflows (kind, id) ON DELETE CASCADE,
+  FOREIGN KEY (kind, workflow_id) REFERENCES hormiga_workflows (kind, id) ON DELETE CASCADE,
   CHECK (num_nonnulls(result, refusal) = 1)
 );
