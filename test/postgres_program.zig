@@ -43,7 +43,7 @@ pub const Program = struct {
             const result = try hormiga_postgres.Migrations.run(&program.client, .migrate, .fromSeconds(60));
             if (result != .version) return error.MigrationFailed;
         }
-        return program.execute("DELETE FROM durable_workflows");
+        return program.execute("DELETE FROM workflows");
     }
 
     /// Runs the loop until no query runs. The next poll of each query then has its answer.

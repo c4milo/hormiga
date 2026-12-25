@@ -323,7 +323,8 @@ A run can have two queries at once. Give `trompa_rotor.Client` a `requests` of a
 your own queries. The default of 64 is enough for the default 16 runs. If the client is full, the event has the
 error `QueueFull`, and the workflow waits until its lease ends.
 
-The tables are `durable_workflows`, `durable_steps` and `hormiga_versions`, in the first schema of the search path.
+The tables are `workflows`, `workflow_steps` and `hormiga_versions`, in the first schema of the search path.
+If your database has a table with one of these names, give Hormiga a schema of its own through `search_path`.
 If you have a migration tool, run the SQL of `hormiga_postgres.schema_versions` with it. Hormiga deletes no workflow
 that has ended.
 
