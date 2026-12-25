@@ -16,9 +16,10 @@ const loop_options: rotor.Loop.Options = .{ .operations = 256 };
 const turn_ns = std.time.ns_per_ms;
 
 /// Each test uses the first one. A test with two processes uses both.
-pub var first: Program = .{};
+/// The alignment is stated, because Zig 0.16 does not always give the one of the type to a variable on x86-64.
+pub var first: Program align(@alignOf(Program)) = .{};
 /// The second one reads its rows without an index, so a test of an order does not pass by chance.
-pub var second: Program = .{ .settings = &.{ .{ .name = "enable_indexscan", .value = "off" }, .{ .name = "enable_bitmapscan", .value = "off" } } };
+pub var second: Program align(@alignOf(Program)) = .{ .settings = &.{ .{ .name = "enable_indexscan", .value = "off" }, .{ .name = "enable_bitmapscan", .value = "off" } } };
 
 pub const Program = struct {
     loop_memory: [rotor.Loop.memory_bytes(&loop_options)]u8 align(rotor.memory_alignment) = undefined,
