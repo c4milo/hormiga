@@ -1,0 +1,14 @@
+# Dependabot moves the GitHub Actions of .github/workflows, which are pinned to a commit. It does not
+# read build.zig.zon: a person moves that pin.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

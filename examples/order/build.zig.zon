@@ -1,0 +1,14 @@
+.{
+    .name = .order,
+    .version = "0.0.0",
+    .fingerprint = 0xf529939805f7dfce,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .hormiga = .{ .path = "../.." },
+        .oruga = .{
+            .url = "git+https://github.com/c4milo/oruga#9c908339aba502135962befd168c345399b3a242",
+            .hash = "oruga-0.2.1-KnCDO7d3BAAbRf7wjJ23XuqrP9cYuzjaJrX_QXsN0O_m",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "expected.txt", "src" },
+}

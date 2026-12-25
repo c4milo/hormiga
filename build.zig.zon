@@ -1,0 +1,28 @@
+.{
+    .name = .hormiga,
+    .version = "0.1.0",
+    .fingerprint = 0xc1c6a003d77a0bfe,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        // JSON, UUIDs, hashes and the features of the CPU. Pinned at the commit that trompa pins, so that
+        // a program with both links one stdx.
+        .stdx = .{
+            .url = "git+https://github.com/c4milo/stdx#adf6208666ba548c25a7f2648f25d65cf8f96929",
+            .hash = "stdx-0.13.0-BD60to-CcAALiUKvTSUwKkHfdhXipR9pPCDmiyyz5c-E",
+        },
+        // Translates the workflows of the tests. Only hormiga's own build asks for it. A program that
+        // writes its workflows with `await` has its own.
+        .oruga = .{
+            .url = "git+https://github.com/c4milo/oruga#9c908339aba502135962befd168c345399b3a242",
+            .hash = "oruga-0.2.1-KnCDO7d3BAAbRf7wjJ23XuqrP9cYuzjaJrX_QXsN0O_m",
+            .lazy = true,
+        },
+        // The linters, for hormiga's own build alone.
+        .pepegrillo = .{
+            .url = "git+https://github.com/c4milo/pepegrillo#5fe70ed0e8277124f4036a6e73d54b0a95d762b0",
+            .hash = "pepegrillo-0.0.0-axiFUEFqDgBkJJc0ScqKwmW_QoS4Y_mnOG3TGszrjpoB",
+            .lazy = true,
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "build", "src", "LICENSE" },
+}

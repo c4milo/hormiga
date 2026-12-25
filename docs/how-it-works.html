@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- The picture of the README. Open it with ?dark for the dark one. The figure is 760 by 372. -->
+<meta charset="utf-8">
+<style>
+  :root { --text: #1f2328; --soft: #59636e; --line: #d1d9e0; --card: #f6f8fa; --saved: #1a7f37; --saved-soft: #dafbe1; --crash: #cf222e; --crash-soft: #ffebe9; --page: #ffffff; }
+  :root.dark { --text: #f0f6fc; --soft: #9198a1; --line: #3d444d; --card: #151b23; --saved: #3fb950; --saved-soft: #12261e; --crash: #f85149; --crash-soft: #2d1416; --page: #0d1117; }
+  body { margin: 0; background: var(--page); }
+  svg { display: block; font: 13px system-ui, "Liberation Sans", sans-serif; }
+  text { fill: var(--text); }
+  .soft { fill: var(--soft); font-size: 12px; }
+  .lane { font-weight: 600; }
+  .card { fill: var(--card); stroke: var(--line); }
+  .saved { fill: var(--saved-soft); stroke: var(--saved); }
+  .crash { fill: var(--crash-soft); stroke: var(--crash); }
+  .quiet { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+  .arrow { stroke: var(--saved); stroke-width: 1.5; fill: none; marker-end: url(#head); }
+  .head { fill: var(--saved); }
+</style>
+<svg id="figure" width="760" height="372" viewBox="0 0 760 372" text-anchor="middle">
+  <defs><marker id="head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0 8 4 0 8z"/></marker></defs>
+  <g text-anchor="start">
+    <text class="lane" x="16" y="52">First process</text><text class="soft" x="16" y="70">runs the function</text>
+    <text class="lane" x="16" y="180">Storage</text><text class="soft" x="16" y="198">keeps each result</text>
+    <text class="lane" x="16" y="308">Second process</text><text class="soft" x="16" y="326">runs it from the top</text>
+  </g>
+  <g>
+    <rect class="card" x="160" y="30" width="170" height="52" rx="8"/><text x="245" y="53">find the price</text><text class="soft" x="245" y="71">asks the shop</text>
+    <rect class="crash" x="360" y="30" width="170" height="52" rx="8"/><text x="445" y="53">charge the card</text><text class="soft" x="445" y="71">crash before the answer</text>
+  </g>
+  <g>
+    <rect class="saved" x="160" y="158" width="170" height="52" rx="8"/><text x="245" y="181">3600 cents</text><text class="soft" x="245" y="199">find the price</text>
+    <rect class="saved" x="360" y="158" width="170" height="52" rx="8"/><text x="445" y="181">paid</text><text class="soft" x="445" y="199">charge the card</text>
+    <rect class="saved" x="560" y="158" width="170" height="52" rx="8"/><text x="645" y="181">sent</text><text class="soft" x="645" y="199">send the parcel</text>
+  </g>
+  <g>
+    <rect class="quiet" x="160" y="286" width="170" height="52" rx="8"/><text x="245" y="309">find the price</text><text class="soft" x="245" y="327">does not ask again</text>
+    <rect class="card" x="360" y="286" width="170" height="52" rx="8"/><text x="445" y="309">charge the card</text><text class="soft" x="445" y="327">asks with the same key</text>
+    <rect class="card" x="560" y="286" width="170" height="52" rx="8"/><text x="645" y="309">send the parcel</text><text class="soft" x="645" y="327">asks the post</text>
+  </g>
+  <path class="arrow" d="M245 82V156"/><text class="soft" x="252" y="123" text-anchor="start">save</text>
+  <path class="arrow" d="M245 210V284"/><text class="soft" x="252" y="251" text-anchor="start">read</text>
+  <path class="arrow" d="M445 286V212"/><text class="soft" x="452" y="251" text-anchor="start">save</text>
+  <path class="arrow" d="M645 286V212"/><text class="soft" x="652" y="251" text-anchor="start">save</text>
+</svg>
+<script>if (location.search === "?dark") document.documentElement.classList.add("dark");</script>

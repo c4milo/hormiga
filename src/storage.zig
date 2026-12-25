@@ -1,0 +1,187 @@
+//! What a storage keeps, and the calls that it must have.
+//!
+//! A storage is a type with an `Error` and the calls that `check` names. Each call returns a thing to
+//! wait for: a struct with `WaitResult`, `wait_poll` and `wait_stop`, which starts at its first poll. The
+//! slices of the arguments stay valid until it gives its result. It must give one in bounded time, with
+//! an error if need be, because the engine waits for it before it stops.
+//!
+//! What must hold:
+//!   start          A second start with the same kind and ID changes nothing.
+//!   take           One process gets the workflow, with a fence that is one more than the last. It gives
+//!                  only a kind and a version that are in `Look.known`, and no more than
+//!                  `limits.steps_max` steps.
+//!   save_step      The first save of a step wins, and an old fence is refused. A save sets `waits` and
+//!                  `attempts` to zero, clears `last_error`, and sets `last_step_ms`.
+//!   try_later      An old fence is refused.
+//!   keep           An old fence is refused.
+//!   end            Once, and an old fence is refused.
+//!   find_abandoned Gives the workflow that has been due for the longest time. Changes nothing.
+//! A fence never goes back. An ended workflow is never taken, and refuses each later write.
+const std = @import("std");
+const stdx = @import("stdx");
+const limits = @import("limits.zig");
+
+const Uuid = stdx.uuid.Uuid;
+
+/// Bytes with a limit, in place.
+pub fn Bounded(comptime bytes_max: usize) type {
+    return struct {
+        const Self = @This();
+
+        bytes: [bytes_max]u8 = undefined,
+        len: u16 = 0,
+
+        /// Null when `text` is too long.
+        pub fn from(text: []const u8) ?Self {
+            if (text.len > bytes_max) return null;
+            var bounded: Self = .{};
+            bounded.set(text);
+            return bounded;
+        }
+
+        /// As much of `text` as fits.
+        pub fn cut(text: []const u8) Self {
+            return from(text[0..@min(text.len, bytes_max)]).?;
+        }
+
+        pub fn set(bounded: *Self, text: []const u8) void {
+            std.debug.assert(text.len <= bytes_max);
+            @memcpy(bounded.bytes[0..text.len], text);
+            bounded.len = @intCast(text.len);
+        }
+
+        pub fn slice(bounded: *const Self) []const u8 {
+            return bounded.bytes[0..bounded.len];
+        }
+    };
+}
+
+pub const Kind = Bounded(limits.kind_bytes_max);
+pub const StepName = Bounded(limits.step_name_bytes_max);
+pub const ErrorName = Bounded(limits.error_name_bytes_max);
+pub const Json = Bounded(limits.json_bytes_max);
+
+/// How a step or a workflow ended. A storage keeps it beside the text.
+pub const Ending = enum {
+    /// The text is the result, as JSON.
+    done,
+    /// The text is the name of the error that refused it.
+    refused,
+};
+
+/// A kind and a version that a process can run.
+pub const Known = struct { kind: []const u8, version: u32 };
+
+pub const New = struct {
+    kind: []const u8,
+    id: Uuid,
+    version: u32,
+    /// JSON.
+    input: []const u8,
+    now_ms: u64,
+};
+
+pub const Started = enum { started, exists };
+
+pub const Look = struct {
+    known: []const Known,
+    now_ms: u64,
+    /// The end of the lease of what is taken.
+    lease_until_ms: u64,
+};
+
+pub const Taken = union(enum) {
+    taken,
+    /// Nothing is due. The time is the earliest one at which a known workflow will be, if there is one.
+    nothing: ?u64,
+};
+
+/// Who writes. A storage refuses the write when the workflow has another fence.
+pub const Lease = struct { kind: []const u8, id: Uuid, fence: u64 };
+
+pub const Step = struct {
+    name: []const u8,
+    /// For a step inside a loop.
+    id: ?Uuid,
+    ending: Ending,
+    text: []const u8,
+    now_ms: u64,
+};
+
+/// `lost` says that another process took the workflow, or that it has ended.
+pub const Saved = enum { saved, exists, lost };
+pub const Held = enum { held, lost };
+
+pub const Later = struct {
+    due_ms: u64,
+    waits: u32,
+    attempts: u32,
+    /// Empty when nothing went wrong.
+    last_error: []const u8,
+};
+
+pub const End = struct { ending: Ending, text: []const u8, now_ms: u64 };
+
+pub const Abandoned = struct { kind: Kind, id: Uuid, version: u32, due_ms: u64 };
+
+/// A finished step, as `take` gives it.
+pub const StepRecord = struct {
+    name: StepName,
+    id: ?Uuid,
+    ending: Ending,
+    text: Json,
+};
+
+/// A workflow that a process holds. `take` fills it.
+pub const Record = struct {
+    kind: Kind,
+    id: Uuid,
+    version: u32,
+    fence: u64,
+    input: Json,
+    /// The waits since the last finished step. They set how long the next one is.
+    waits: u32,
+    /// The tries that got no answer since the last finished step.
+    attempts: u32,
+    /// The time of the last finished step, or of the start.
+    last_step_ms: u64,
+    last_error: ErrorName,
+    step_count: u32,
+    steps: [limits.steps_max]StepRecord,
+
+    pub fn lease(record: *const Record) Lease {
+        return .{ .kind = record.kind.slice(), .id = record.id, .fence = record.fence };
+    }
+};
+
+/// What the call `name` of `Storage` returns.
+pub fn Pending(comptime Storage: type, comptime name: []const u8) type {
+    return @typeInfo(@TypeOf(@field(Storage, name))).@"fn".return_type.?;
+}
+
+/// Stops the build with a clear message when a storage lacks a call or gives another result.
+pub fn check(comptime Storage: type) void {
+    if (!@hasDecl(Storage, "Error")) @compileError(@typeName(Storage) ++ " has no `Error`, the errors of its calls");
+    const calls = .{
+        .{ "start", Started },
+        .{ "take", Taken },
+        .{ "save_step", Saved },
+        .{ "try_later", Held },
+        .{ "keep", Held },
+        .{ "end", Held },
+        .{ "find_abandoned", ?Abandoned },
+    };
+    for (calls) |call| {
+        const name, const Answer = call;
+        if (!@hasDecl(Storage, name)) @compileError(@typeName(Storage) ++ " has no call `" ++ name ++ "`");
+        if (Pending(Storage, name).WaitResult != Storage.Error!Answer)
+            @compileError(@typeName(Storage) ++ "." ++ name ++ " must give " ++ @typeName(Storage.Error!Answer));
+    }
+}
+
+test "a bounded text refuses, or cuts, what is too long" {
+    const Short = Bounded(3);
+    try std.testing.expectEqual(null, Short.from("four"));
+    try std.testing.expectEqualStrings("fou", Short.cut("four").slice());
+    try std.testing.expectEqualStrings("abc", Short.from("abc").?.slice());
+}

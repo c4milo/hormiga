@@ -1,0 +1,212 @@
+//! The engine that a program makes: it joins a storage, the program's workflows and the scheduler.
+const std = @import("std");
+const stdx = @import("stdx");
+const storage_module = @import("storage.zig");
+const storage_port = @import("storage_port.zig");
+const value = @import("value.zig");
+const Event = @import("event.zig").Event;
+const Execution = @import("execution.zig").Execution;
+const Job = @import("workflow.zig").Job;
+const Scheduler = @import("scheduler.zig").Scheduler;
+
+/// `workflows` are types that `Workflow` made. One kind can be there with several versions.
+pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
+    comptime storage_module.check(Storage);
+    comptime check_workflows(workflows);
+    return struct {
+        const Self = @This();
+        const KeepCall = storage_port.Call(Storage, "keep", storage_port.Keep, storage_module.Held);
+        const TakeCall = storage_port.Call(Storage, "take", storage_port.Take, storage_module.Taken);
+        const FindAbandonedCall = storage_port.Call(Storage, "find_abandoned", storage_port.FindAbandoned, ?storage_module.Abandoned);
+
+        /// What each workflow takes as its first argument.
+        pub const Context = workflows[0].Context;
+
+        pub const Options = struct {
+            context: Context,
+            storage: *Storage,
+            /// The most workflows that run at once in this process. Each takes about 540 KiB.
+            runs_max: usize = 16,
+            /// From a random source, and another one in each process. It spreads the tries.
+            seed: u64,
+            /// From `stdx.platform.CpuFeatures.detect()`, once when the program starts.
+            features: stdx.platform.CpuFeatures,
+            /// Hears each event. It must not call the engine.
+            observe: *const fn (Context, *const Event) void = ignore,
+        };
+
+        /// What an execution needs beside its rules.
+        const Memory = struct {
+            job: [job_size]u8 align(job_alignment),
+            write: storage_port.WriteCall(Storage),
+            keep: KeepCall,
+        };
+
+        /// It has one place in memory, because its parts point to each other.
+        const Home = struct {
+            scheduler: Scheduler,
+            storage: *Storage,
+            context: Context,
+            observe: *const fn (Context, *const Event) void,
+            take: TakeCall,
+            find_abandoned: FindAbandonedCall,
+            memories: []Memory,
+        };
+
+        const known = known_of(workflows);
+        const jobs = jobs_of(workflows);
+        const job_size = largest(workflows, "size");
+        const job_alignment = largest(workflows, "alignment");
+
+        home: *Home,
+
+        /// Allocates all that the engine ever uses.
+        pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Self {
+            std.debug.assert(options.runs_max > 0);
+            const home = try gpa.create(Home);
+            errdefer gpa.destroy(home);
+            const executions = try gpa.alloc(Execution, options.runs_max);
+            errdefer gpa.free(executions);
+            const memories = try gpa.alloc(Memory, options.runs_max);
+            for (executions, memories) |*execution, *memory| {
+                memory.write = .{ .storage = options.storage };
+                memory.keep = .{ .storage = options.storage };
+                execution.init(&home.scheduler.shared, &memory.job, memory.write.port(), memory.keep.port());
+            }
+            home.storage = options.storage;
+            home.context = options.context;
+            home.observe = options.observe;
+            home.take = .{ .storage = options.storage };
+            home.find_abandoned = .{ .storage = options.storage };
+            home.memories = memories;
+            home.scheduler = .{
+                .shared = .{
+                    .context = @ptrCast(options.context),
+                    .listener = .{ .context = home, .hear = hear },
+                    .features = options.features,
+                    .seed = options.seed,
+                },
+                .executions = executions,
+                .known = &known,
+                .jobs = &jobs,
+                .take = home.take.port(),
+                .find_abandoned = home.find_abandoned.port(),
+            };
+            return .{ .home = home };
+        }
+
+        /// Call `stop` and poll until `is_idle` first. If not, a call of the storage may still use the
+        /// memory, and each workflow waits until its lease ends.
+        pub fn deinit(engine: *Self, gpa: std.mem.Allocator) void {
+            gpa.free(engine.home.scheduler.executions);
+            gpa.free(engine.home.memories);
+            gpa.destroy(engine.home);
+            engine.* = undefined;
+        }
+
+        /// Saves a new workflow, and wakes this engine for it. It is a thing to wait for, and does
+        /// nothing until its first poll. A second start with the same kind and ID gives `.exists` and
+        /// changes nothing.
+        pub fn start(engine: Self, comptime Workflow: type, id: stdx.uuid.Uuid, input: Workflow.Input, now_ms: u64) Start {
+            comptime check_known(workflows, Workflow);
+            var pending: Start = .{ .home = engine.home, .kind = Workflow.kind, .version = Workflow.version, .id = id, .now_ms = now_ms };
+            pending.is_too_long = std.meta.isError(value.write(Workflow.Input, &input, &pending.input, engine.home.scheduler.shared.features));
+            return pending;
+        }
+
+        pub const Start = struct {
+            home: *Home,
+            kind: []const u8,
+            version: u32,
+            id: stdx.uuid.Uuid,
+            now_ms: u64,
+            input: storage_module.Json = .{},
+            is_too_long: bool = false,
+            call: ?storage_module.Pending(Storage, "start") = null,
+
+            pub const WaitResult = (Storage.Error || value.WriteError)!storage_module.Started;
+
+            pub fn wait_poll(pending: *Start) ?WaitResult {
+                if (pending.is_too_long) return error.ValueUnwritable;
+                if (pending.call == null) pending.call = pending.home.storage.start(.{
+                    .kind = pending.kind,
+                    .id = pending.id,
+                    .version = pending.version,
+                    .input = pending.input.slice(),
+                    .now_ms = pending.now_ms,
+                });
+                const answer = pending.call.?.wait_poll() orelse return null;
+                pending.home.scheduler.look_by(0);
+                return answer;
+            }
+
+            pub fn wait_stop(pending: *Start) void {
+                if (pending.call) |*call| call.wait_stop();
+            }
+        };
+
+        /// Looks for work at the next poll. `start` does this by itself. Call it when the program
+        /// started a workflow in another way.
+        pub fn wake(engine: Self) void {
+            engine.home.scheduler.look_by(0);
+        }
+
+        /// Goes on with each workflow. Call it in each round of the event loop, with the time in
+        /// milliseconds since 1970. It gives the time at which to call it if nothing happens before.
+        pub fn poll(engine: Self, now_ms: u64) u64 {
+            return engine.home.scheduler.poll(now_ms);
+        }
+
+        /// Takes no more work, and stops each function at its current wait. Poll on until `is_idle`. Then
+        /// another process can go on with the workflows at once.
+        pub fn stop(engine: Self) void {
+            engine.home.scheduler.shared.stopping = true;
+        }
+
+        pub fn is_idle(engine: Self) bool {
+            return engine.home.scheduler.is_idle();
+        }
+
+        fn hear(context: *anyopaque, event: *const Event) void {
+            const home: *Home = @ptrCast(@alignCast(context));
+            home.observe(home.context, event);
+        }
+
+        fn ignore(_: Context, _: *const Event) void {}
+    };
+}
+
+fn known_of(comptime workflows: []const type) [workflows.len]storage_module.Known {
+    var known: [workflows.len]storage_module.Known = undefined;
+    for (workflows, &known) |Workflow, *name| name.* = .{ .kind = Workflow.kind, .version = Workflow.version };
+    return known;
+}
+
+fn jobs_of(comptime workflows: []const type) [workflows.len]*const Job.Calls {
+    var jobs: [workflows.len]*const Job.Calls = undefined;
+    for (workflows, &jobs) |Workflow, *calls| calls.* = &Workflow.calls;
+    return jobs;
+}
+
+fn largest(comptime workflows: []const type, comptime name: []const u8) usize {
+    var size: usize = 1;
+    for (workflows) |Workflow| size = @max(size, @field(Workflow.calls, name));
+    return size;
+}
+
+fn check_known(comptime workflows: []const type, comptime Workflow: type) void {
+    for (workflows) |other| if (other == Workflow) return;
+    @compileError("the engine does not have the workflow '" ++ Workflow.kind ++ "'");
+}
+
+fn check_workflows(comptime workflows: []const type) void {
+    if (workflows.len == 0) @compileError("an engine needs a workflow");
+    for (workflows, 0..) |Workflow, index| {
+        if (Workflow.Context != workflows[0].Context)
+            @compileError("the workflow '" ++ Workflow.kind ++ "' takes another context than '" ++ workflows[0].kind ++ "'");
+        for (workflows[0..index]) |other| {
+            if (std.mem.eql(u8, other.kind, Workflow.kind) and other.version == Workflow.version)
+                @compileError("two workflows are '" ++ Workflow.kind ++ "' with the same version");
+        }
+    }
+}

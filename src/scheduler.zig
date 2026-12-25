@@ -1,0 +1,142 @@
+//! Finds the workflows that are due, and gives each execution its turn.
+const std = @import("std");
+const limits = @import("limits.zig");
+const storage = @import("storage.zig");
+const execution_module = @import("execution.zig");
+const storage_port = @import("storage_port.zig");
+const Job = @import("workflow.zig").Job;
+
+const Execution = execution_module.Execution;
+
+pub const Scheduler = struct {
+    shared: execution_module.Shared,
+    executions: []Execution,
+    /// The kinds and the versions that this process can run, and at the same index the functions of each.
+    known: []const storage.Known,
+    jobs: []const *const Job.Calls,
+
+    take: storage_port.Port(storage_port.Take, storage.Taken),
+    /// The free execution that `take` fills.
+    filled: usize = 0,
+    lease_until_ms: u64 = 0,
+    look_at_ms: u64 = 0,
+
+    find_abandoned: storage_port.Port(storage_port.FindAbandoned, ?storage.Abandoned),
+    abandoned_look_at_ms: ?u64 = null,
+
+    /// Gives each execution its turn, and returns the time at which it needs the next poll.
+    pub fn poll(scheduler: *Scheduler, now_ms: u64) u64 {
+        scheduler.poll_take(now_ms);
+        var next_ms = now_ms + limits.look_ms;
+        for (scheduler.executions) |*execution| {
+            const goes_on = execution.poll(now_ms);
+            next_ms = @min(next_ms, if (goes_on) now_ms else execution.next_ms());
+            const due_ms = execution.due_ms orelse continue;
+            if (execution.state != .free) continue;
+            scheduler.look_by(due_ms);
+            execution.due_ms = null;
+        }
+        scheduler.poll_abandoned(now_ms);
+        const can_take = !scheduler.shared.stopping and !scheduler.take.is_busy and scheduler.free_execution() != null;
+        if (can_take) next_ms = @min(next_ms, scheduler.look_at_ms);
+        return @max(next_ms, now_ms);
+    }
+
+    /// Looks for work at this time, or before it.
+    pub fn look_by(scheduler: *Scheduler, at_ms: u64) void {
+        scheduler.look_at_ms = @min(scheduler.look_at_ms, at_ms);
+    }
+
+    fn free_execution(scheduler: *const Scheduler) ?usize {
+        for (scheduler.executions, 0..) |*execution, index| {
+            if (execution.state == .free) return index;
+        }
+        return null;
+    }
+
+    /// Takes what is due while there is a free execution.
+    fn poll_take(scheduler: *Scheduler, now_ms: u64) void {
+        // Each turn fills an execution, or ends the loop.
+        for (0..scheduler.executions.len) |_| {
+            if (!scheduler.take.is_busy and !scheduler.begin_take(now_ms)) return;
+            const answer = scheduler.take.poll() orelse return;
+            const taken = answer catch |err| {
+                scheduler.look_by(now_ms + limits.look_ms);
+                return scheduler.tell_failure(err);
+            };
+            switch (taken) {
+                .taken => {
+                    scheduler.look_by(now_ms);
+                    const execution = &scheduler.executions[scheduler.filled];
+                    execution.begin(scheduler.job_of(&execution.record), now_ms, scheduler.lease_until_ms);
+                },
+                .nothing => |due_ms| {
+                    scheduler.look_by(now_ms + limits.look_ms);
+                    return scheduler.look_by(@max(due_ms orelse return, now_ms));
+                },
+            }
+        }
+    }
+
+    fn begin_take(scheduler: *Scheduler, now_ms: u64) bool {
+        // A clock that steps back must not put the look off.
+        scheduler.look_by(now_ms + limits.look_ms);
+        if (scheduler.shared.stopping or now_ms < scheduler.look_at_ms) return false;
+        scheduler.filled = scheduler.free_execution() orelse return false;
+        scheduler.lease_until_ms = now_ms + limits.lease_ms;
+        // A workflow that starts from here on can be too late for this look, so it asks for the next one.
+        scheduler.look_at_ms = std.math.maxInt(u64);
+        scheduler.take.begin(.{ .{
+            .known = scheduler.known,
+            .now_ms = now_ms,
+            .lease_until_ms = scheduler.lease_until_ms,
+        }, &scheduler.executions[scheduler.filled].record });
+        return true;
+    }
+
+    fn job_of(scheduler: *const Scheduler, record: *const storage.Record) *const Job.Calls {
+        for (scheduler.known, scheduler.jobs) |known, calls| {
+            if (known.version == record.version and std.mem.eql(u8, known.kind, record.kind.slice())) return calls;
+        }
+        // A storage that gives another workflow breaks its contract.
+        std.debug.panic("the storage gave a workflow that is not in Look.known", .{});
+    }
+
+    fn poll_abandoned(scheduler: *Scheduler, now_ms: u64) void {
+        if (!scheduler.find_abandoned.is_busy and !scheduler.begin_abandoned(now_ms)) return;
+        const answer = scheduler.find_abandoned.poll() orelse return;
+        const found = answer catch |err| return scheduler.tell_failure(err);
+        const workflow = found orelse return;
+        scheduler.shared.listener.tell(.{
+            .what = .abandoned,
+            .kind = workflow.kind.slice(),
+            .id = workflow.id,
+            .version = workflow.version,
+            .late_ms = now_ms -| workflow.due_ms,
+        });
+    }
+
+    /// The first look comes one interval after the first poll, so a process that has just started takes
+    /// what is due before it says that nobody does.
+    fn begin_abandoned(scheduler: *Scheduler, now_ms: u64) bool {
+        const latest_ms = now_ms + limits.abandoned_look_ms;
+        const look_at_ms = @min(scheduler.abandoned_look_at_ms orelse latest_ms, latest_ms);
+        scheduler.abandoned_look_at_ms = look_at_ms;
+        if (scheduler.shared.stopping or now_ms < look_at_ms) return false;
+        scheduler.abandoned_look_at_ms = latest_ms;
+        scheduler.find_abandoned.begin(.{now_ms -| limits.stuck_ms});
+        return true;
+    }
+
+    fn tell_failure(scheduler: *Scheduler, err: anyerror) void {
+        scheduler.shared.listener.tell(.{ .what = .storage_failed, .error_name = @errorName(err) });
+    }
+
+    pub fn is_idle(scheduler: *const Scheduler) bool {
+        if (scheduler.take.is_busy or scheduler.find_abandoned.is_busy) return false;
+        for (scheduler.executions) |*execution| {
+            if (execution.state != .free) return false;
+        }
+        return true;
+    }
+};

@@ -1,0 +1,30 @@
+name: Bug
+description: A workflow does something else than the README says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report a vulnerability here. [SECURITY.md](https://github.com/c4milo/hormiga/blob/main/SECURITY.md) says where to send it.
+  - type: textarea
+    id: workflow
+    attributes:
+      label: The workflow
+      description: The smallest function that shows it.
+      render: zig
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: What you expected, and what happened. The events that `observe` heard help most.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: The commit of hormiga, the storage, the output of `zig version`, and your system.
+    validations:
+      required: true
