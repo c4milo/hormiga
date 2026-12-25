@@ -93,10 +93,10 @@ test "a process that lost a workflow does not hold it any longer" {
     world.now_ms += limits.lease_ms;
     case.poll_for(1);
     try std.testing.expectEqual(1, world.events.get(.lost));
-    const due_ms = case.shop.saved(Count, id(1)).due_ms;
+    const due_ms = (try case.shop.saved(Count, id(1))).due_ms;
     case.poll_for(2 * limits.lease_keep_ms);
     try std.testing.expectEqual(0, case.shop.storage.calls.get(.keep));
-    try std.testing.expectEqual(due_ms, case.shop.saved(Count, id(1)).due_ms);
+    try std.testing.expectEqual(due_ms, (try case.shop.saved(Count, id(1))).due_ms);
 }
 
 test "a keep on its way does not undo a hand-over" {
@@ -110,7 +110,7 @@ test "a keep on its way does not undo a hand-over" {
     case.engine.stop();
     case.poll_for(100);
     try std.testing.expect(case.engine.is_idle());
-    try std.testing.expect(case.shop.saved(Count, id(1)).due_ms <= world.now_ms);
+    try std.testing.expect((try case.shop.saved(Count, id(1))).due_ms <= world.now_ms);
 }
 
 test "a start while the storage looks for work does not wait for the next look" {
@@ -124,7 +124,7 @@ test "a start while the storage looks for work does not wait for the next look" 
     case.shop.storage.delays_ms.set(.take, 8);
     while (!case.engine.home.scheduler.take.is_busy) case.poll();
     _ = try case.shop.start(&case.engine, Count, id(2), .{ .steps = 1 });
-    case.shop.memory.workflows[1].due_ms = world.now_ms + 9;
+    case.shop.backing.inner.workflows[1].due_ms = world.now_ms + 9;
     const start_ms = world.now_ms;
     try case.poll_until(.taken, 2);
     try std.testing.expect(world.now_ms - start_ms < 50);
@@ -139,7 +139,7 @@ test "a clock that steps back does not stop the engine" {
     try case.poll_until(.done, 1);
     case.poll_for(10);
     world.now_ms -= hour_ms;
-    var start = case.shop.memory.start(.{ .kind = Count.kind, .id = id(2), .version = 1, .input = "{\"steps\":1}", .now_ms = world.now_ms });
+    var start = case.shop.backing.inner.start(.{ .kind = Count.kind, .id = id(2), .version = 1, .input = "{\"steps\":1}", .now_ms = world.now_ms });
     _ = try start.wait_poll().?;
     const start_ms = world.now_ms;
     try case.poll_until(.done, 2);
@@ -158,5 +158,5 @@ test "a keep that fails once does not lose the workflow" {
     case.poll_for(3 * limits.lease_ms);
     try std.testing.expectEqual(1, world.events.get(.storage_failed));
     try std.testing.expectEqual(0, world.events.get(.lost));
-    try std.testing.expectEqual(1, case.shop.saved(Count, id(1)).fence);
+    try std.testing.expectEqual(1, (try case.shop.saved(Count, id(1))).fence);
 }

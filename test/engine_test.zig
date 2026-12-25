@@ -60,7 +60,7 @@ test "a step that is not ready is no failure, but a long time without a step is 
     try case.shop.round_until(&case.engine, .waits, 20);
     try std.testing.expectEqual(0, world.last_attempts);
     try std.testing.expectEqual(0, world.events.get(.stuck));
-    try std.testing.expectEqualStrings("", case.shop.saved(shop_module.Count, id(1)).last_error.slice());
+    try std.testing.expectEqualStrings("", (try case.shop.saved(shop_module.Count, id(1))).last_error.slice());
     try case.shop.round_until(&case.engine, .stuck, 1);
     try std.testing.expect(world.now_ms - start_ms >= limits.stuck_ms);
 }
@@ -91,12 +91,12 @@ test "a step that takes longer than a lease keeps it" {
     var other = try case.shop.open(Engine, 1);
     defer other.deinit(gpa);
     while (world.now_ms < start_ms + 4 * limits.lease_ms) {
-        case.shop.round(&case.engine);
-        case.shop.round(&other);
+        try case.shop.round(&case.engine);
+        try case.shop.round(&other);
     }
     try std.testing.expectEqual(1, world.calls);
     try std.testing.expectEqual(0, world.events.get(.lost));
-    try std.testing.expectEqual(1, case.shop.saved(shop_module.Count, id(1)).fence);
+    try std.testing.expectEqual(1, (try case.shop.saved(shop_module.Count, id(1))).fence);
 }
 
 test "a process that wakes up after the end of its lease does not go on" {
@@ -107,12 +107,12 @@ test "a process that wakes up after the end of its lease does not go on" {
     world.answer = .hangs;
     try case.shop.round_until(&case.engine, .taken, 1);
     world.now_ms += limits.lease_ms;
-    case.shop.round(&case.engine);
+    try case.shop.round(&case.engine);
     // Nobody else took the workflow, and the storage would still take a write. Another process could have.
     try std.testing.expectEqual(1, world.events.get(.lost));
     world.answer = .works;
     try case.shop.round_until(&case.engine, .done, 1);
-    try std.testing.expectEqual(2, case.shop.saved(shop_module.Count, id(1)).fence);
+    try std.testing.expectEqual(2, (try case.shop.saved(shop_module.Count, id(1))).fence);
 }
 
 test "a step that the storage already has keeps its first result" {
@@ -121,7 +121,7 @@ test "a step that the storage already has keeps its first result" {
     defer case.deinit();
     try case.shop.round_until(&case.engine, .taken, 1);
     const lease: hormiga.storage.Lease = .{ .kind = shop_module.ShipOrder.kind, .id = id(1), .fence = 1 };
-    var save = case.shop.memory.save_step(lease, .{ .name = "price", .id = null, .ending = .done, .text = "7", .now_ms = 0 });
+    var save = case.shop.backing.inner.save_step(lease, .{ .name = "price", .id = null, .ending = .done, .text = "7", .now_ms = 0 });
     try std.testing.expectEqual(.saved, try save.wait_poll().?);
     try case.shop.round_until(&case.engine, .done, 1);
     try std.testing.expectEqual(7, case.shop.world.amount_of("/charge").?);
@@ -132,11 +132,11 @@ test "a storage that is down is not asked in a tight loop" {
     try case.init(shop_module.Count, .{ .steps = 1 });
     defer case.deinit();
     const world = &case.shop.world;
-    while (world.effect_count == 0) case.shop.round(&case.engine);
+    while (world.effect_count == 0) try case.shop.round(&case.engine);
     world.fuse = .{ .left = 0, .only_fails = true, .stays_burnt = true };
     case.shop.jump_ms_max = 20;
     // Less than one interval between two looks for work.
-    for (0..limits.look_ms / 20 - 1) |_| case.shop.round(&case.engine);
+    for (0..limits.look_ms / 20 - 1) |_| try case.shop.round(&case.engine);
     try std.testing.expect(world.events.get(.storage_failed) <= 2);
     world.fuse = .{};
     case.shop.jump_ms_max = 1_000;
@@ -149,12 +149,12 @@ test "a program that stops hands its workflow over at once" {
     defer case.deinit();
     const world = &case.shop.world;
     world.answer = .hangs;
-    for (0..10) |_| case.shop.round(&case.engine);
+    for (0..10) |_| try case.shop.round(&case.engine);
     try std.testing.expect(!case.engine.is_idle());
     case.engine.stop();
-    for (0..10) |_| case.shop.round(&case.engine);
+    for (0..10) |_| try case.shop.round(&case.engine);
     try std.testing.expect(case.engine.is_idle());
-    const workflow = case.shop.saved(shop_module.Count, id(1));
+    const workflow = try case.shop.saved(shop_module.Count, id(1));
     try std.testing.expect(workflow.due_ms <= world.now_ms);
     try std.testing.expectEqual(0, workflow.attempts);
     world.answer = .works;
@@ -169,10 +169,10 @@ test "a program that stops while the storage looks for work keeps none of it" {
     defer case.deinit();
     _ = case.engine.poll(case.shop.world.now_ms);
     case.engine.stop();
-    for (0..10) |_| case.shop.round(&case.engine);
+    for (0..10) |_| try case.shop.round(&case.engine);
     try std.testing.expect(case.engine.is_idle());
     try std.testing.expectEqual(0, case.shop.world.effect_count);
-    try std.testing.expectEqual(null, case.shop.saved(shop_module.Count, id(1)).ending);
+    try std.testing.expectEqual(null, (try case.shop.saved(shop_module.Count, id(1))).ending);
 }
 
 test "a second start with one ID changes nothing, and another kind can have the ID" {
@@ -180,7 +180,7 @@ test "a second start with one ID changes nothing, and another kind can have the 
     try case.init(shop_module.Count, .{ .steps = 1 });
     defer case.deinit();
     try std.testing.expectEqual(.exists, try case.shop.start(&case.engine, shop_module.Count, id(1), .{ .steps = 9 }));
-    try std.testing.expectEqualStrings("{\"steps\":1}", case.shop.saved(shop_module.Count, id(1)).input.slice());
+    try std.testing.expectEqualStrings("{\"steps\":1}", (try case.shop.saved(shop_module.Count, id(1))).input.slice());
     try std.testing.expectEqual(.started, try case.shop.start(&case.engine, shop_module.ShipOrder, id(1), shop_module.order));
 }
 
@@ -190,12 +190,12 @@ test "a workflow that hangs does not hold up another one" {
     defer case.deinit();
     const world = &case.shop.world;
     world.answer = .hangs;
-    while (world.calls == 0) case.shop.round(&case.engine);
+    while (world.calls == 0) try case.shop.round(&case.engine);
     world.later_answer = .works;
     _ = try case.shop.start(&case.engine, shop_module.Count, id(2), .{ .steps = 1 });
     try case.shop.round_until(&case.engine, .done, 1);
-    try std.testing.expectEqual(null, case.shop.saved(shop_module.Count, id(1)).ending);
-    try std.testing.expectEqual(.done, case.shop.saved(shop_module.Count, id(2)).ending.?);
+    try std.testing.expectEqual(null, (try case.shop.saved(shop_module.Count, id(1))).ending);
+    try std.testing.expectEqual(.done, (try case.shop.saved(shop_module.Count, id(2))).ending.?);
 }
 
 test "each workflow keeps the version that it started with" {
@@ -205,7 +205,7 @@ test "each workflow keeps the version that it started with" {
     _ = try case.shop.start(&case.engine, shop_module.ShipOrder2, id(2), shop_module.order);
     try case.shop.round_until(&case.engine, .done, 2);
     try std.testing.expectEqual(4, case.shop.world.effect_count);
-    try std.testing.expectEqual(6, case.shop.memory.step_count);
+    try std.testing.expectEqual(6, case.shop.backing.inner.step_count);
 }
 
 test "a version that no process has is reported, and is never taken" {
@@ -215,7 +215,7 @@ test "a version that no process has is reported, and is never taken" {
     var old = try case.shop.open(shop_module.OldEngine, 1);
     defer old.deinit(gpa);
     try case.shop.round_until(&old, .abandoned, 1);
-    const workflow = case.shop.saved(shop_module.ShipOrder2, id(1));
+    const workflow = try case.shop.saved(shop_module.ShipOrder2, id(1));
     try std.testing.expect(case.shop.world.now_ms - workflow.due_ms >= limits.stuck_ms);
     try std.testing.expectEqual(0, workflow.fence);
     try case.shop.round_until(&case.engine, .done, 1);
@@ -228,7 +228,7 @@ test "as many steps as the limit, and no more" {
     try case.shop.round_until(&case.engine, .done, 1);
     _ = try case.shop.start(&case.engine, shop_module.Count, id(2), .{ .steps = limits.steps_max + 1 });
     try case.shop.round_until(&case.engine, .waits, 1);
-    try std.testing.expectEqualStrings("TooManySteps", case.shop.saved(shop_module.Count, id(2)).last_error.slice());
+    try std.testing.expectEqualStrings("TooManySteps", (try case.shop.saved(shop_module.Count, id(2))).last_error.slice());
 }
 
 test "two steps with one name never share a result" {
@@ -236,7 +236,7 @@ test "two steps with one name never share a result" {
     try case.init(shop_module.SameName, .{ .steps = 0 });
     defer case.deinit();
     try case.shop.round_until(&case.engine, .waits, 2);
-    try std.testing.expectEqualStrings("StepNameUsedTwice", case.shop.saved(shop_module.SameName, id(1)).last_error.slice());
+    try std.testing.expectEqualStrings("StepNameUsedTwice", (try case.shop.saved(shop_module.SameName, id(1))).last_error.slice());
     try std.testing.expectEqual(1, case.shop.world.effect_count);
 }
 
@@ -273,8 +273,8 @@ test "a hand-over does not bring an old error back" {
     world.answer = .works;
     try case.shop.round_until(&case.engine, .step_done, 1);
     case.engine.stop();
-    while (!case.engine.is_idle()) case.shop.round(&case.engine);
-    const workflow = case.shop.saved(shop_module.Count, id(1));
+    while (!case.engine.is_idle()) try case.shop.round(&case.engine);
+    const workflow = try case.shop.saved(shop_module.Count, id(1));
     try std.testing.expectEqual(null, workflow.ending);
     try std.testing.expectEqualStrings("", workflow.last_error.slice());
 }
@@ -284,7 +284,7 @@ test "an error outside a step is a try without an answer" {
     try case.init(shop_module.NoStep, .{ .steps = 0 });
     defer case.deinit();
     try case.shop.round_until(&case.engine, .waits, 2);
-    try std.testing.expectEqualStrings("ConnectionLost", case.shop.saved(shop_module.NoStep, id(1)).last_error.slice());
+    try std.testing.expectEqualStrings("ConnectionLost", (try case.shop.saved(shop_module.NoStep, id(1))).last_error.slice());
 }
 
 test "an input over the limit does not start" {
@@ -303,7 +303,7 @@ test "a saved step that no longer fits its type stops the workflow, and is not r
     try case.shop.round_until(&case.engine, .step_done, 1);
     case.shop.world.answer = .no_answer;
     try case.shop.round_until(&case.engine, .waits, 1);
-    case.shop.memory.steps[0].record.text.set("\"no number\"");
+    case.shop.backing.inner.steps[0].record.text.set("\"no number\"");
     case.shop.world.answer = .works;
     try case.shop.round_until(&case.engine, .waits, 2);
     try std.testing.expectEqualStrings("SavedValueUnreadable", case.shop.world.last_error.slice());

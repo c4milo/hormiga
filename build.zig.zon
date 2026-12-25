@@ -10,6 +10,12 @@
             .url = "git+https://github.com/c4milo/stdx#adf6208666ba548c25a7f2648f25d65cf8f96929",
             .hash = "stdx-0.13.0-BD60to-CcAALiUKvTSUwKkHfdhXipR9pPCDmiyyz5c-E",
         },
+        // PostgreSQL, for the module `hormiga_postgres` alone. v0.5.0, which pins the same stdx.
+        .trompa = .{
+            .url = "git+https://github.com/c4milo/trompa#43cfe1d9bd016fd57683721c78a739fadf5b74c0",
+            .hash = "trompa-0.5.0-PzA88XpGIACKck4Pn-soQKLELIAOAePZ7prAVYHVtCY4",
+            .lazy = true,
+        },
         // Translates the workflows of the tests. Only hormiga's own build asks for it. A program that
         // writes its workflows with `await` has its own.
         .oruga = .{
