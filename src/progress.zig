@@ -2,6 +2,7 @@
 //! of the engine. A step and the engine talk through this struct alone, so a step knows no storage.
 const std = @import("std");
 const stdx = @import("stdx");
+const key_module = @import("key.zig");
 const limits = @import("limits.zig");
 const storage = @import("storage.zig");
 const value = @import("value.zig");
@@ -39,7 +40,7 @@ pub const Progress = struct {
         // the process. It would also end each process that takes the workflow next.
         if (progress.pause != null) return .paused;
         if (progress.has_step) return progress.stop_with(error.StepInsideStep);
-        if (!is_name(name)) return progress.stop_with(error.StepNameInvalid);
+        if (!key_module.is_part(name, limits.step_name_bytes_max)) return progress.stop_with(error.StepNameInvalid);
         const record = progress.record;
         if (find(record, name, id)) |index| {
             // Two steps with one name would share one result.
@@ -97,18 +98,9 @@ pub const Progress = struct {
         std.debug.assert(progress.has_step);
         const record = progress.record;
         const step = &record.steps[record.step_count];
-        var writer: std.Io.Writer = .fixed(&progress.key_bytes);
-        writer.print("{s}/{s}/{s}", .{ record.kind.slice(), &record.id.write_text(), step.name.slice() }) catch unreachable;
-        if (step.id) |id| writer.print("/{s}", .{&id.write_text()}) catch unreachable;
-        return writer.buffered();
+        return key_module.write(&progress.key_bytes, .{ .kind = record.kind.slice(), .workflow = record.id, .name = step.name.slice(), .step = step.id });
     }
 };
-
-/// A slash would let two steps have one key.
-fn is_name(name: []const u8) bool {
-    if (name.len == 0 or name.len > limits.step_name_bytes_max) return false;
-    return std.mem.findScalar(u8, name, '/') == null;
-}
 
 fn find(record: *const storage.Record, name: []const u8, id: ?Uuid) ?usize {
     for (record.steps[0..record.step_count], 0..) |*step, index| {

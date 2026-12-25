@@ -17,6 +17,13 @@
             .hash = "oruga-0.2.1-KnCDO7d3BAAbRf7wjJ23XuqrP9cYuzjaJrX_QXsN0O_m",
             .lazy = true,
         },
+        // Proves small rules for every input, with CBMC. Only `zig build prove -Dsapo` asks for it, and no
+        // program links it.
+        .sapo = .{
+            .url = "git+https://github.com/c4milo/sapo#9f2c4ec4db91966a0dfb064850f7301ec9763b80",
+            .hash = "sapo-0.2.1-NEIDrV0TGgBRTbEgY6Hl3TCoFFlsP1I85jn1uj82Bttd",
+            .lazy = true,
+        },
         // The linters, for hormiga's own build alone.
         .pepegrillo = .{
             .url = "git+https://github.com/c4milo/pepegrillo#5fe70ed0e8277124f4036a6e73d54b0a95d762b0",

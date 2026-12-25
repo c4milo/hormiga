@@ -21,6 +21,7 @@ pub const CpuFeatures = stdx.platform.CpuFeatures;
 pub const Uuid = stdx.uuid.Uuid;
 
 test {
+    _ = @import("key.zig");
     _ = @import("storage.zig");
     _ = @import("value.zig");
 }

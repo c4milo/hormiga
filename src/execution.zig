@@ -2,6 +2,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const limits = @import("limits.zig");
+const retry = @import("retry.zig");
 const storage = @import("storage.zig");
 const storage_port = @import("storage_port.zig");
 const event_module = @import("event.zig");
@@ -333,15 +334,6 @@ pub const Execution = struct {
     }
 };
 
-/// Twice as long at each wait, up to the longest one. Up to half of each wait is taken off at random, so
-/// that workflows that failed together do not all come back together.
 fn next_wait(record: *const storage.Record, seed: u64) u64 {
-    var whole = limits.wait_first_ms;
-    for (0..record.waits) |_| {
-        if (whole >= limits.wait_last_ms) break;
-        whole *= 2;
-    }
-    whole = @min(whole, limits.wait_last_ms);
-    const random = stdx.hash.xxh64(.scalar, seed ^ record.fence, &record.id.bytes);
-    return whole - random % (whole / 2 + 1);
+    return retry.wait_ms(record.waits, stdx.hash.xxh64(.scalar, seed ^ record.fence, &record.id.bytes));
 }
