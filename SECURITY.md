@@ -30,5 +30,5 @@ The library in `src/`. For example:
 ## Out of scope
 
 - `test/`, `tools/` and `examples/`, which are not part of the package.
-- A step that is not safe to run twice, which is [the first rule](README.md#the-rules).
+- A step that is not safe to run twice, which is [the first rule](README.md#rules-for-a-workflow).
 - A person who can write to your storage. They can change your workflows, as they can change your data.

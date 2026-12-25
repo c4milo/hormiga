@@ -4,8 +4,8 @@
 [![Zig 0.16.0](https://img.shields.io/badge/zig-0.16.0-f7a41d.svg)](https://ziglang.org/download/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Hormiga lets a Zig program finish a long job even when the program crashes in the middle. You write the
-job as one normal function, and give each of its steps a name:
+Hormiga is a Zig library for jobs that must finish, even when the program crashes in the middle. You write
+the job as one function and give each step a name:
 
 ```zig
 pub fn ship_order(shop: *Shop, run: *Run, order: Order) Error!Receipt {
@@ -16,9 +16,9 @@ pub fn ship_order(shop: *Shop, run: *Run, order: Order) Error!Receipt {
 }
 ```
 
-Hormiga saves the result of each step. After a crash, another process runs the function again. Each
-finished step gives its saved result at once, and the work goes on from the first step that is not
-finished. This is called durable execution.
+Hormiga saves the result of each step. If the program crashes, another process runs the function again from
+the top. Steps that already finished return their saved results without doing the work twice, so the job
+continues where it stopped. This technique is called *durable execution*.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/how-it-works-dark.png">
@@ -26,36 +26,45 @@ finished. This is called durable execution.
 </picture>
 
 > [!WARNING]
-> Hormiga is new. Its only storage today is in memory, for tests and development, and PostgreSQL is
-> next. Until 1.0, a minor version can change each name and the saved format.
+> Hormiga is new and not ready for production. Its only storage today is in memory, so jobs do not survive a
+> restart yet. PostgreSQL is next. Until version 1.0, names and the saved format can change.
 
-The name is Spanish for the ant, which carries its load home one trip at a time.
+**Contents:** [Why](#why-you-might-need-it) · [Try it](#try-it) · [Concepts](#concepts) ·
+[Guarantees](#what-hormiga-guarantees) · [Install](#install) · [Write a workflow](#write-a-workflow) ·
+[Rules](#rules-for-a-workflow) · [Run it](#run-it) · [Limits](#limits) · [Storages](#write-a-storage) ·
+[Testing](#how-it-is-tested) · [Status](#status)
 
-## The problem
+## Why you might need it
 
-Some jobs take many calls to other services. An order needs a price, a payment and a parcel. A program
-can stop between any two of them: it crashes, its host fails, or you deploy a new version. Then someone
-has paid for a parcel that nobody sends.
+An order needs a price, a payment and a parcel, and each one is a call to another service. Your program can
+stop between any two of those calls: it crashes, its host fails, or you deploy a new version. The customer has
+then paid for a parcel that nobody sends.
 
-The usual answer is a column that says how far each order is, a query that finds the ones in the middle,
-and a loop that chooses the next call. Each new kind of job needs its own column, query, loop and rules
-for new tries. The order of the steps is then hard to read, because it is in all of these places.
+The usual fix is a status column, a query that finds unfinished orders, and a loop that picks the next call.
+It works, but every kind of job needs its own copy, and the order of the steps is scattered over all of them.
 
-## Why Hormiga
+With Hormiga:
 
-- **The job reads from top to bottom.** Loops, `if` and `catch` work as usual between the steps.
-- **It finds unfinished work by itself.** Each process looks for work that is due, and takes over what a
-  process that stopped has left.
-- **It tries again.** The waits between two tries grow, and the library never gives up. It tells you when a
+- **The job reads from top to bottom.** Loops, `if` and `catch` work between steps as they do in any function.
+- **Unfinished work is found for you.** Every process looks for jobs that are due, including the ones that a
+  crashed process left behind.
+- **Failed calls are tried again.** The wait between tries grows. Hormiga never gives up, and tells you when a
   job is stuck.
-- **It needs no server of its own.** It is a library, and the jobs are in a storage that you choose.
-- **It fits your event loop.** It opens no socket, starts no thread and reads no clock. It allocates memory
-  only when it starts.
+- **There is no extra server.** Hormiga runs inside your program and keeps its jobs in a storage that you choose.
+- **It fits your event loop.** It opens no socket, starts no thread and reads no clock. It allocates memory only
+  when it starts.
+
+Choose something else when:
+
+- **The job is one database transaction.** The database already does all of it or nothing.
+- **You need several languages or a hosted service.** Look at [Temporal](https://temporal.io) or
+  [Restate](https://restate.dev).
+- **You need something stable today.** See [Status](#status).
 
 ## Try it
 
-You need git and Zig 0.16.0. [examples/order/](examples/order) ships an order with the function above,
-and crashes before the bank answers:
+You need git and Zig 0.16.0. The [example](examples/order) ships an order with the function above. It crashes
+on purpose while it waits for the bank, and then runs a second program:
 
 ```sh
 git clone https://github.com/c4milo/hormiga
@@ -83,81 +92,164 @@ ask the post to send the parcel to Ada
 The saved result: {"cents":3600}
 ```
 
-The second program does not ask for the price again. It asks the bank again with the same key, so the
-bank can see that it is the same payment.
+Two things to notice:
 
-## The words
+- The second program does not ask for the price again. It reads the saved one.
+- The bank gets the same key twice. A bank that supports such keys sees one payment, not two.
 
-| Word | Meaning |
+## Concepts
+
+| Term | Meaning |
 | --- | --- |
-| Workflow | A job, as one function. It has a kind, such as `ship order`, and a version |
-| Step | One named part of a workflow. Its result is saved |
-| Run | One time that a process goes through the function. A workflow can take several |
+| Workflow | A job, written as one function. It has a kind, such as `ship order`, and a version |
+| Step | A named part of a workflow. Hormiga saves its result |
+| Run | One pass of a process through the function. A workflow that crashes or waits takes several |
 | Storage | Where workflows and results are saved |
-| Lease | The right to run a workflow, for 30 seconds. A process keeps it while it works |
+| Engine | The part in your program that finds workflows and runs them |
+| Lease | The right of one process to run a workflow. It lasts 30 seconds, and the process renews it while it works |
+
+## What Hormiga guarantees
+
+- **A saved result never changes.** Every later run of the workflow reads the same one.
+- **The work of a step happens at least once, and not exactly once.** A process can crash after the bank took
+  the money and before the result was saved. The step then runs again, so
+  [each step must be safe to repeat](#rules-for-a-workflow).
+- **Two processes cannot both save.** If a process loses its lease, the storage refuses its writes.
+
+No library can promise "exactly once" for a call to another service, because it cannot see what happened to a
+call whose answer was lost.
 
 ## Install
 
-Add Hormiga to your `build.zig.zon`:
+The `await` in a workflow comes from [Oruga](https://github.com/c4milo/oruga). Zig 0.16 has no `await` of its
+own, so Oruga translates your workflows into code that can pause while it waits. Add both:
 
 ```sh
 zig fetch --save git+https://github.com/c4milo/hormiga
+zig fetch --save git+https://github.com/c4milo/oruga
 ```
 
-Then give its module to your program, in `build.zig`:
+Then connect them in `build.zig`. Here `orders.zig` holds the workflows, and `shop.zig` the code that they call:
 
 ```zig
-const hormiga = b.dependency("hormiga", .{ .target = target, .optimize = optimize });
-exe.root_module.addImport("hormiga", hormiga.module("hormiga"));
+const oruga_build = @import("oruga");
+
+const hormiga = b.dependency("hormiga", .{ .target = target, .optimize = optimize }).module("hormiga");
+// Oruga runs while you build, so it takes the machine that builds.
+const oruga = b.dependency("oruga", .{ .target = b.graph.host });
+
+const shop = b.createModule(.{ .root_source_file = b.path("src/shop.zig") });
+shop.addImport("hormiga", hormiga);
+const orders = b.createModule(.{ .root_source_file = oruga_build.generate(b, oruga, b.path("src/orders.zig")) });
+orders.addImport("oruga", oruga.module("oruga"));
+orders.addImport("shop", shop);
+
+exe.root_module.addImport("hormiga", hormiga);
+exe.root_module.addImport("orders", orders);
+exe.root_module.addImport("shop", shop);
 ```
 
-The `await` in a workflow comes from [oruga](https://github.com/c4milo/oruga), which cuts a function into
-pieces so that it can wait on an event loop. Its README says how to add it to your build, and
-[the example's build.zig](examples/order/build.zig) has both.
+The example's [build.zig](examples/order/build.zig) is a whole file that you can copy.
 
 ## Write a workflow
 
-First say which errors are an answer:
+### 1. Name the errors that are final
+
+A declined card is an answer. A lost connection is not. List the final errors, and Hormiga treats every other
+one as "no answer yet":
 
 ```zig
 const Run = hormiga.Run(error{CardDeclined});
 ```
 
-The library treats what a step gives in one of four ways:
-
-| The step gives | The library |
+| A step returns | Hormiga |
 | --- | --- |
-| A value | Saves it, and goes on |
-| An error of `Run`, such as `error.CardDeclined` | Saves this refusal. The function can handle it, or end with it |
-| `error.NotReady` | Tries again later. This is no failure |
-| Each other error | Tries again later, and counts a try without an answer |
+| A value | Saves it and goes on |
+| An error that you listed, such as `error.CardDeclined` | Saves it and gives it to your function, which can handle it or end with it |
+| `error.NotReady` | Tries again later. It does not count as a failure, so use it to wait for something slow |
+| Any other error | Tries again later, and counts one failed try |
 
-So a function sees only values and refusals. To undo work after a refusal, add a step where you handle it:
+### 2. Write the calls
+
+A step takes something to wait for: a value with a `wait_poll` that returns `null` until the answer is there.
+A function that Oruga translates is one too. This one
+sends a payment:
 
 ```zig
-await(run.step("charge the card", shop.charge(run, cents))) catch |err| {
+const Charge = struct {
+    bank: *Bank,
+    run: *Run,
+    cents: u32,
+    is_sent: bool = false,
+
+    pub const WaitResult = error{ CardDeclined, NoAnswer }!u32;
+
+    pub fn wait_poll(charge: *Charge) ?WaitResult {
+        if (charge.is_sent) return charge.bank.answer();
+        charge.is_sent = true;
+        // The key is the same each time that this step runs, so the bank takes the money once.
+        charge.bank.send(charge.cents, charge.run.key());
+        return null;
+    }
+
+    /// Hormiga calls this when the program stops before the answer.
+    pub fn wait_stop(charge: *Charge) void {
+        charge.bank.cancel();
+    }
+};
+```
+
+### 3. Handle a final error
+
+To undo earlier work, add a step where you catch the error:
+
+```zig
+_ = await(run.step("charge the card", shop.charge(run, cents))) catch |err| {
     if (err != error.CardDeclined) return err;
-    try await(run.step("release the books", shop.release(run, order.books)));
+    _ = try await(run.step("release the books", shop.release(run, order.books)));
     return err;
 };
 ```
 
-A step inside a loop needs a name and an ID: `run.step_for("send a parcel", parcel.id, ...)`. A name has 64
-bytes or fewer and no slash, and a step cannot start inside another one.
+Pass on every error that you did not list, as the second line does. Hormiga uses them to pause the function.
 
-## The rules
+### Steps in a loop
 
-1. **Each step must be safe to run twice.** A crash can come after the work and before the save. The step
-   then runs again. `run.key()` gives a text that is the same each time, for a service that takes
-   [idempotency keys](https://docs.stripe.com/api/idempotent_requests).
-2. **Decide only from the input and from saved results.** Read the time, or make a random number, inside a
-   step. If not, the next run can go another way than the first.
-3. **Do not undo work in a `defer` or an `errdefer`.** Those also run when the program stops, and a stop must
-   not undo the work.
-4. **Do not save a secret.** Inputs and results are saved as readable JSON.
-5. **Give each change of a workflow in the middle a new version.** Keep the old function registered beside
-   the new one until none of the old version is left. A new field with a default value is safe without one: a process
-   that still has the old function tries such a workflow again later, until a new process takes it.
+Two steps of one workflow cannot share a name: Hormiga pauses the workflow and reports `StepNameUsedTwice`. In a loop, give each step an ID as well:
+
+```zig
+// `order.parcels` is a `[3]hormiga.Uuid`.
+for (order.parcels) |parcel| {
+    _ = try await(run.step_for("send a parcel", parcel, shop.send_parcel(run, parcel)));
+}
+```
+
+A name has 1 to 64 bytes and no slash. A step cannot start inside another step.
+
+### What an input or a result can be
+
+Hormiga saves both as JSON, from normal Zig types: booleans, enums, optionals, structs, arrays of a fixed length,
+strings as `[]const u8`, and integers of up to 64 bits. It takes no floats, no unions and no other slices, and the
+build stops with a message at one of them. A step can also return `void`.
+
+## Rules for a workflow
+
+Hormiga runs your function more than once, which asks five things of it:
+
+1. **Make each step safe to repeat.** Send `run.key()` to services that take an
+   [idempotency key](https://docs.stripe.com/api/idempotent_requests): a text that tells the service that two
+   requests are the same one. For your own database, use a write that changes nothing the second time.
+2. **Decide only from the input and from saved results.** Read the time or make a random number inside a step.
+   Otherwise the next run can take another path than the first.
+3. **Do not undo work in `defer` or `errdefer`.** They also run when the program stops, and a stop must not undo
+   anything.
+4. **Do not return a secret from a step, or put one in the input.** Both are saved as readable JSON.
+5. **Give a changed workflow a new version.** Register the old function beside the new one until no workflow of
+   the old version is left.
+
+One change needs no new version: a new field with a default value in an input or a result. While you deploy, a
+process with the old code can meet the new field. It leaves the workflow, and tries it again until a new process
+takes it.
 
 ## Run it
 
@@ -167,82 +259,112 @@ An engine runs your workflows on your event loop:
 const ShipOrder = hormiga.Workflow("ship order", 1, orders.ship_order);
 const Engine = hormiga.Engine(hormiga.Memory, &.{ShipOrder});
 
+var storage: hormiga.Memory = try .init(gpa, .{ .workflows_max = 1_000, .steps_max = 10_000 });
 var engine = try Engine.init(gpa, .{
     .context = &shop, // The first argument of each workflow.
     .storage = &storage,
-    .seed = seed, // Another random number in each process.
+    .seed = seed, // A random number, different in each process.
     .features = .detect(),
     .observe = Shop.observe,
 });
 
-// Saves the workflow. The same kind and ID again changes nothing.
+// Saves the workflow. The same kind and ID again changes nothing, so a repeated request is safe.
 _ = try await(engine.start(ShipOrder, order_id, .{ .customer = "Ada", .books = 3 }, now_ms));
 
-// In each round of your loop. It gives the time of the next poll if nothing happens before.
+// In each round of your loop. Poll again when an answer arrives, and at `next_ms` at the latest.
 const next_ms = engine.poll(now_ms);
 ```
 
-- **`observe` hears each event,** such as a finished step, a new try or a stuck workflow. Make a log line, a
-  metric or an alert of it. [event.zig](src/event.zig) lists them.
-- **Before your program ends, call `engine.stop()`** and poll until `engine.is_idle()`. Another process can
-  then go on at once. Without this, it waits until the lease ends.
-- **The clocks of your hosts should agree** to within a few seconds, because a lease ends at a time.
+### Watch it
 
-## The limits
+`observe` hears what happens. Turn these events into log lines, metrics and alerts:
 
-All of them are in [limits.zig](src/limits.zig). The numbers are first guesses, with no measurement behind
-them yet.
+| Event | What it tells you |
+| --- | --- |
+| `taken`, `step_done`, `step_refused`, `done`, `refused` | Normal progress. `refused` means that the workflow ended with a final error |
+| `waits` | A try gave no answer. The event has the error, the number of tries and the next wait |
+| `stuck` | **Alert on this.** Too many tries, or too much time, without a finished step |
+| `abandoned` | **Alert on this.** No running program takes the workflow. Often its kind or version is no longer registered |
+| `lost` | Another process took the workflow, because this one renewed its lease too late |
+| `storage_failed` | A storage call failed. Hormiga tries again by itself |
+
+[event.zig](src/event.zig) lists every field.
+
+### Stop it
+
+Call `engine.stop()`, then poll until `engine.is_idle()`. Other processes can then take the workflows at once.
+If your program ends without this, they wait until the lease ends.
+
+### Keep the clocks close
+
+Leases end at a point in time, so the clocks of your hosts should agree to within a few seconds. A wrong clock
+can make two processes work on one workflow. The storage still accepts the results of only one.
+
+## Limits
+
+The numbers are first choices, and no measurement stands behind them yet. All are in
+[limits.zig](src/limits.zig).
 
 | Limit | Value |
 | --- | --- |
-| The wait before a new try | 50 ms at first, then twice as long each time, up to 30 seconds. Up to half of it is taken off at random |
-| A workflow is stuck | After 10 tries without an answer, or 15 minutes without a finished step. You hear it again at each try, or every 15 minutes |
-| The lease | 30 seconds |
-| Steps of a workflow | 64 |
-| An input or a result | 4 KiB, as JSON |
-| Memory of the engine | About 540 KiB for each workflow that runs at once. The default is 16 |
+| Wait before a new try | 50 ms at first, doubled each time, up to 30 seconds. A random part, up to half, is taken off |
+| Stuck | After 10 failed tries, or 15 minutes without a finished step |
+| Lease | 30 seconds |
+| Steps in one workflow | 64 |
+| One input or one result | 4 KiB of JSON |
+| Memory | About 540 KiB for each workflow that runs at the same time, 16 of them by default |
 
 ## Write a storage
 
-A storage is a Zig type with seven calls. [storage.zig](src/storage.zig) says what must hold for each one,
-and the build stops with a message when a call is missing. [memory.zig](src/memory/memory.zig) is a short one
-to start from.
+A storage is a Zig type with seven calls. [storage.zig](src/storage.zig) states what each one must do, and the
+build fails with a clear message when one is missing. The [storage in memory](src/memory/memory.zig) is a short
+one to start from.
 
-The rule that matters most is the fence. Each process that takes a workflow gets a number that is one more
-than the last one, and the storage refuses a write with an older number. So a process that slept past its
-lease cannot write over the work of the next one.
+One rule matters most: the *fence*. Each time a process takes a workflow, the storage gives it a number, one
+higher than the last. The storage refuses every write that carries an older number. A process that slept past
+its lease therefore cannot overwrite the work of the process that came after it.
 
-## What is not there yet
+## How it is tested
 
-- A storage that survives the end of the process. PostgreSQL is next.
-- The delete of old workflows, and a call that reads the result of a workflow.
-- A formal model of the lease and the fence. Until then, the tests below are what checks them.
+`zig build test` runs a workflow with every kind of step, and:
 
-## When to choose something else
+- ends the process at every point where one can end, and the next process at every one of its points too;
+- makes each storage call of the workflow fail, before its work and after it;
+- lets a process sleep past its lease, and wakes it after another one has gone on;
+- lets two processes take turns, with a clock that jumps, in 300 random orders;
+- gives the engine a storage that answers late or never.
 
-- **The job is one database transaction.** The database already does all of it or nothing.
-- **You need a service for many languages.** [Temporal](https://temporal.io) is one.
-- **You need something stable today.** Names and the saved format can change until 1.0.
+After each crash and each failure, the saved result must match what the outside services did.
 
-## How it is checked
+`zig build prove -Dsapo` goes further for the small rules on which the rest stands. [sapo](https://github.com/c4milo/sapo)
+checks these for every input inside a stated bound, and not only for examples:
 
-`zig build test` runs one workflow with every kind of step, and:
+- two different steps never get the same key, and a key always fits its buffer;
+- the wait before a new try never overflows and never passes 30 seconds;
+- in the storage in memory, a write with an old fence changes nothing, and a saved result never changes.
 
-- ends the process at each point where one can end, and the next process at each of its points too;
-- makes each storage call of the workflow fail once, before its work and after it;
-- lets a process sleep past its lease, and wakes it when another one has gone on;
-- lets two processes take turns with a clock that jumps, in 300 random orders.
+The bounds are at the top of each `src/*_proofs.zig`. How two processes take turns is tested, and not proved yet.
 
-Other tests give it a storage that answers late or never.
+## Status
 
-After each crash and each failure, the saved result and what the outside services did must agree, as if nothing had
-happened.
+Hormiga works in memory, and has no release yet. Still missing:
+
+- a storage that survives a restart. PostgreSQL is next;
+- a call that reads the result of a finished workflow;
+- the deletion of old workflows;
+- a formal model of how processes hand a workflow over.
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to check a change and
-where things are. Report a security bug in private, as [SECURITY.md](SECURITY.md) describes.
+Bug reports, questions and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to check a
+change and where things are. Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report security bugs in
+private, as [SECURITY.md](SECURITY.md) describes.
+
+## The name
+
+*Hormiga* is Spanish for ant. An ant carries its load home one trip at a time, and another takes over where it
+stops.
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+[Apache 2.0](LICENSE)

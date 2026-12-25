@@ -21,6 +21,13 @@ zig build test
 The first command runs the tests, the lint and the format check. `zig build test -Dtest-filter="crash"` runs
 only the tests with that text in their name.
 
+After a change to `src/key.zig`, `src/retry.zig` or `src/memory/`, also run the proofs. They take about two
+minutes on Linux, and the first run fetches [sapo](https://github.com/c4milo/sapo) and its checker:
+
+```sh
+zig build prove -Dsapo
+```
+
 ## What a change needs
 
 - **A test that fails without it.** A new kind of step or a new way for a run to end goes into the crash tests
@@ -47,6 +54,8 @@ only the tests with that text in their name.
 | [src/scheduler.zig](src/scheduler.zig) | The look for work, and the turn of each workflow |
 | [src/execution.zig](src/execution.zig) | One workflow in this process: its lease, its writes and its waits |
 | [src/run.zig](src/run.zig), [src/step.zig](src/step.zig) and [src/progress.zig](src/progress.zig) | The steps of a run |
+| [src/key.zig](src/key.zig) and [src/retry.zig](src/retry.zig) | The key of a step, and the wait before a new try |
+| `src/*_proofs.zig` | The proofs, for `zig build prove -Dsapo` |
 | [src/storage.zig](src/storage.zig) and [src/storage_port.zig](src/storage_port.zig) | What a storage must do, and how the engine calls it |
 | [src/memory/](src/memory) | The storage in memory |
 | [test/](test) | The tests with whole workflows, and the crashes |
