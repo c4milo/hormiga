@@ -81,7 +81,7 @@ pub const Execution = struct {
         execution.is_lost = false;
         execution.stuck_at_ms = if (record.attempts >= limits.stuck_attempts) now_ms else record.last_step_ms + limits.stuck_ms;
         execution.due_ms = null;
-        execution.tell(.{ .name = .taken, .attempts = record.attempts });
+        execution.emit(.{ .name = .taken, .attempts = record.attempts });
 
         execution.job.calls = calls;
         execution.state = .runs;
@@ -108,7 +108,7 @@ pub const Execution = struct {
         if (now_ms < execution.stuck_at_ms) return;
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
         const record = &execution.record;
-        execution.tell(.{ .name = .stuck, .attempts = record.attempts, .error_name = record.last_error.slice() });
+        execution.emit(.{ .name = .stuck, .attempts = record.attempts, .error_name = record.last_error.slice() });
     }
 
     fn advance(execution: *Execution, now_ms: u64) bool {
@@ -169,7 +169,7 @@ pub const Execution = struct {
         const saved = answer catch |err| {
             // The save may have happened. The next run reads what the storage has.
             execution.is_lost = true;
-            execution.tell_failure(err);
+            execution.emit_failure(err);
             return true;
         };
         switch (saved) {
@@ -191,7 +191,7 @@ pub const Execution = struct {
         record.last_step_ms = now_ms;
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
         execution.progress.save = .saved;
-        execution.tell(.{ .name = if (ending == .done) .step_done else .step_refused });
+        execution.emit(.{ .name = if (ending == .done) .step_done else .step_refused });
     }
 
     fn advance_leave(execution: *Execution, now_ms: u64) bool {
@@ -207,7 +207,7 @@ pub const Execution = struct {
         const answer = execution.write.poll() orelse return false;
         execution.state = .closes;
         const saved = answer catch |err| {
-            execution.tell_failure(err);
+            execution.emit_failure(err);
             return true;
         };
         if (saved == .lost) execution.lose() else execution.end_leave();
@@ -251,14 +251,14 @@ pub const Execution = struct {
             .hand_over => execution.due_ms = execution.try_at_ms,
             .pause => |err| {
                 execution.due_ms = execution.try_at_ms;
-                execution.tell(.{
+                execution.emit(.{
                     .name = .waits,
                     .error_name = @errorName(err),
                     .attempts = execution.record.attempts,
                     .wait_ms = execution.wait_ms,
                 });
             },
-            .end => |ending| execution.tell(switch (ending) {
+            .end => |ending| execution.emit(switch (ending) {
                 .done => .{ .name = .done },
                 .refused => .{ .name = .refused, .error_name = execution.outcome.slice() },
             }),
@@ -295,22 +295,22 @@ pub const Execution = struct {
     }
 
     fn end_renew_lease(execution: *Execution, answer: anyerror!storage.Held) void {
-        const held = answer catch |err| return execution.tell_failure(err);
+        const held = answer catch |err| return execution.emit_failure(err);
         if (held == .lost) execution.lose() else execution.lease_until_ms = execution.lease_asked_ms;
     }
 
     fn lose(execution: *Execution) void {
         if (execution.is_lost) return;
         execution.is_lost = true;
-        execution.tell(.{ .name = .lost });
+        execution.emit(.{ .name = .lost });
     }
 
-    fn tell_failure(execution: *Execution, err: anyerror) void {
-        execution.tell(.{ .name = .storage_failed, .error_name = @errorName(err) });
+    fn emit_failure(execution: *Execution, err: anyerror) void {
+        execution.emit(.{ .name = .storage_failed, .error_name = @errorName(err) });
     }
 
     /// Sends an event with the names of the workflow and of its step.
-    fn tell(execution: *Execution, event: Event) void {
+    fn emit(execution: *Execution, event: Event) void {
         const record = &execution.record;
         var whole = event;
         whole.kind = record.kind.slice();
@@ -321,7 +321,7 @@ pub const Execution = struct {
             whole.step = step.name.slice();
             whole.step_id = step.id;
         }
-        execution.shared.listener.tell(whole);
+        execution.shared.listener.emit(whole);
     }
 
     /// When this execution needs a poll, though nothing that it waits for is ready.

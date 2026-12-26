@@ -18,7 +18,7 @@ body:
     id: actual
     attributes:
       label: What happened
-      description: What you expected, and what happened. The events that `observe` heard help most.
+      description: What you expected, and what happened. The events that `observe` received help most.
     validations:
       required: true
   - type: input

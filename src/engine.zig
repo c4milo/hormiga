@@ -83,7 +83,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             home.scheduler = .{
                 .shared = .{
                     .context = @ptrCast(options.context),
-                    .listener = .{ .context = home, .hear = hear },
+                    .listener = .{ .context = home, .on_event = on_event },
                     .features = options.features,
                     .seed = options.seed,
                 },
@@ -168,7 +168,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             return engine.home.scheduler.is_idle();
         }
 
-        fn hear(context: *anyopaque, event: *const Event) void {
+        fn on_event(context: *anyopaque, event: *const Event) void {
             const home: *Home = @ptrCast(@alignCast(context));
             home.observe(home.context, event);
         }
