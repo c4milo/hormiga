@@ -29,8 +29,12 @@ uses it.
   `step.zig`, `storage_port.zig` and `engine.zig`.
 - A function and a `test` block have a cognitive complexity of 15 or less. Split it, and never raise the limit.
 - A hand-written file has 500 lines or fewer.
+- Use the standard term. Before you name a thing, look up its term in PostgreSQL, an RFC or the operating
+  system: `idle_timeout_ns`, and not `silence_ns`. Make up a word only when no term exists. The lint rule
+  `standard-terms` refuses the words that it knows, and a review asks about each new name.
+- An error reads as those of common products do: "Unexpected argument: x".
 - A name says what the thing is, and does not repeat the module that it is read through.
-- Prose is Simplified Technical English: short sentences, the active voice, no metaphor.
+- The prose of documents and comments is Simplified Technical English: short sentences, the active voice, no metaphor.
 - A commit message is a Conventional Commit, with a subject of 72 columns or fewer and a body of 100 words or
   fewer that says why. It names no AI tool.
 - Run `zig build prove -Dsapo` too after a change to `src/key.zig`, `src/retry.zig` or `src/memory/`.

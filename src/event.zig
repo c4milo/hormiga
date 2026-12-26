@@ -1,4 +1,4 @@
-//! What the engine tells the program, for its log, its metrics and its alerts.
+//! The events that the engine sends to the program, for its log, its metrics and its alerts.
 const stdx = @import("stdx");
 const storage = @import("storage.zig");
 
@@ -41,12 +41,12 @@ pub const Event = struct {
     };
 };
 
-/// Who hears the events.
+/// Who receives the events.
 pub const Listener = struct {
     context: *anyopaque,
-    hear: *const fn (context: *anyopaque, event: *const Event) void,
+    on_event: *const fn (context: *anyopaque, event: *const Event) void,
 
-    pub fn tell(listener: Listener, event: Event) void {
-        listener.hear(listener.context, &event);
+    pub fn emit(listener: Listener, event: Event) void {
+        listener.on_event(listener.context, &event);
     }
 };

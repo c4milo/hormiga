@@ -62,7 +62,7 @@ pub const Scheduler = struct {
             const answer = scheduler.take.poll() orelse return;
             const taken = answer catch |err| {
                 scheduler.look_by(now_ms + limits.look_ms);
-                return scheduler.tell_failure(err);
+                return scheduler.emit_failure(err);
             };
             switch (taken) {
                 .taken => {
@@ -105,9 +105,9 @@ pub const Scheduler = struct {
     fn poll_abandoned(scheduler: *Scheduler, now_ms: u64) void {
         if (!scheduler.find_abandoned.is_busy and !scheduler.begin_abandoned(now_ms)) return;
         const answer = scheduler.find_abandoned.poll() orelse return;
-        const found = answer catch |err| return scheduler.tell_failure(err);
+        const found = answer catch |err| return scheduler.emit_failure(err);
         const workflow = found orelse return;
-        scheduler.shared.listener.tell(.{
+        scheduler.shared.listener.emit(.{
             .name = .abandoned,
             .kind = workflow.kind.slice(),
             .id = workflow.id,
@@ -128,8 +128,8 @@ pub const Scheduler = struct {
         return true;
     }
 
-    fn tell_failure(scheduler: *Scheduler, err: anyerror) void {
-        scheduler.shared.listener.tell(.{ .name = .storage_failed, .error_name = @errorName(err) });
+    fn emit_failure(scheduler: *Scheduler, err: anyerror) void {
+        scheduler.shared.listener.emit(.{ .name = .storage_failed, .error_name = @errorName(err) });
     }
 
     pub fn is_idle(scheduler: *const Scheduler) bool {

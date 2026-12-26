@@ -76,6 +76,9 @@ const markdown = rules.markdown.Rule(.{
     },
 });
 
+/// A name uses the term that programmers already know. The rule holds the made-up words to refuse.
+const standard_terms = rules.standard_terms.Rule(.{ .scope = .{ .extensions = &.{".zig"} } });
+
 pub fn main(init: std.process.Init) !void {
-    return lint.Linter(.{ heap, io, determinism, unbounded_loop, file_length, markdown }).main(init);
+    return lint.Linter(.{ heap, io, determinism, unbounded_loop, file_length, markdown, standard_terms }).main(init);
 }
