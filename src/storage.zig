@@ -12,8 +12,8 @@
 //!                  `limits.steps_max` steps.
 //!   save_step      The first save of a step wins, and an old fence is refused. A save sets `waits` and
 //!                  `attempts` to zero, clears `last_error`, and sets `last_step_ms`.
-//!   try_later      An old fence is refused.
-//!   keep           An old fence is refused.
+//!   retry          An old fence is refused.
+//!   renew_lease    An old fence is refused.
 //!   end            Once, and an old fence is refused.
 //!   find_abandoned Gives the workflow that has been due for the longest time. Changes nothing.
 //! A fence never goes back. An ended workflow is never taken, and refuses each later write.
@@ -112,7 +112,7 @@ pub const Step = struct {
 pub const Saved = enum { saved, exists, lost };
 pub const Held = enum { held, lost };
 
-pub const Later = struct {
+pub const Retry = struct {
     due_ms: u64,
     waits: u32,
     attempts: u32,
@@ -166,8 +166,8 @@ pub fn check(comptime Storage: type) void {
         .{ "start", Started },
         .{ "take", Taken },
         .{ "save_step", Saved },
-        .{ "try_later", Held },
-        .{ "keep", Held },
+        .{ "retry", Held },
+        .{ "renew_lease", Held },
         .{ "end", Held },
         .{ "find_abandoned", ?Abandoned },
     };

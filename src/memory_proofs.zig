@@ -66,7 +66,7 @@ fn any_text() storage.Json {
     return text;
 }
 
-const Write = enum { save_step, try_later, keep, end };
+const Write = enum { save_step, retry, renew_lease, end };
 
 /// True when the storage refused the write because of its fence.
 fn write_any(memory: *Memory, comptime write: Write, fence: u64) bool {
@@ -74,8 +74,8 @@ fn write_any(memory: *Memory, comptime write: Write, fence: u64) bool {
     const text = [1]u8{sapo.any(u8)};
     var call = switch (write) {
         .save_step => memory.save_step(lease, .{ .name = "s", .id = null, .ending = .done, .text = &text, .now_ms = sapo.any(u64) }),
-        .try_later => memory.try_later(lease, .{ .due_ms = sapo.any(u64), .waits = sapo.any(u32), .attempts = sapo.any(u32), .last_error = "E" }),
-        .keep => memory.keep(lease, sapo.any(u64)),
+        .retry => memory.retry(lease, .{ .due_ms = sapo.any(u64), .waits = sapo.any(u32), .attempts = sapo.any(u32), .last_error = "E" }),
+        .renew_lease => memory.renew_lease(lease, sapo.any(u64)),
         .end => memory.end(lease, .{ .ending = sapo.any(storage.Ending), .text = &text, .now_ms = sapo.any(u64) }),
     };
     return (call.wait_poll().? catch return false) == .lost;
@@ -114,15 +114,15 @@ pub fn proof_a_second_save_keeps_what_is_saved() void {
 }
 pub const proof_a_second_save_keeps_what_is_saved_options: sapo.Options = write_options;
 
-pub fn proof_try_later_keeps_what_is_saved() void {
-    check_write(.try_later, sapo.any(u1));
+pub fn proof_retry_keeps_what_is_saved() void {
+    check_write(.retry, sapo.any(u1));
 }
-pub const proof_try_later_keeps_what_is_saved_options: sapo.Options = write_options;
+pub const proof_retry_keeps_what_is_saved_options: sapo.Options = write_options;
 
-pub fn proof_keep_keeps_what_is_saved() void {
-    check_write(.keep, sapo.any(u1));
+pub fn proof_renew_lease_keeps_what_is_saved() void {
+    check_write(.renew_lease, sapo.any(u1));
 }
-pub const proof_keep_keeps_what_is_saved_options: sapo.Options = write_options;
+pub const proof_renew_lease_keeps_what_is_saved_options: sapo.Options = write_options;
 
 pub fn proof_end_keeps_what_is_saved() void {
     check_write(.end, sapo.any(u1));

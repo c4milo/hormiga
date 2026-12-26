@@ -108,7 +108,7 @@ pub const Scheduler = struct {
         const found = answer catch |err| return scheduler.tell_failure(err);
         const workflow = found orelse return;
         scheduler.shared.listener.tell(.{
-            .what = .abandoned,
+            .name = .abandoned,
             .kind = workflow.kind.slice(),
             .id = workflow.id,
             .version = workflow.version,
@@ -129,7 +129,7 @@ pub const Scheduler = struct {
     }
 
     fn tell_failure(scheduler: *Scheduler, err: anyerror) void {
-        scheduler.shared.listener.tell(.{ .what = .storage_failed, .error_name = @errorName(err) });
+        scheduler.shared.listener.tell(.{ .name = .storage_failed, .error_name = @errorName(err) });
     }
 
     pub fn is_idle(scheduler: *const Scheduler) bool {

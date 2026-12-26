@@ -43,7 +43,7 @@ const Case = struct {
         for (0..duration_ms) |_| case.poll();
     }
 
-    fn poll_until(case: *Case, what: hormiga.Event.What, count: u32) !void {
+    fn poll_until(case: *Case, what: hormiga.Event.Name, count: u32) !void {
         for (0..200_000) |_| {
             if (case.shop.world.events.get(what) >= count) return;
             case.poll();
@@ -52,13 +52,13 @@ const Case = struct {
     }
 };
 
-test "a slow keep or a slow save does not make the engine spin" {
+test "a slow lease renewal or a slow save does not make the engine spin" {
     for ([_]bool{ true, false }) |is_save_slow| {
         var case: Case = undefined;
         try case.init(1);
         defer case.deinit();
         if (!is_save_slow) case.shop.world.answer = .hangs;
-        case.shop.storage.delays_ms.set(.keep, 100_000);
+        case.shop.storage.delays_ms.set(.renew_lease, 100_000);
         case.shop.storage.delays_ms.set(.save_step, 100_000);
         case.poll_for(100);
         case.urgent_polls = 0;
@@ -94,19 +94,19 @@ test "a process that lost a workflow does not hold it any longer" {
     case.poll_for(1);
     try std.testing.expectEqual(1, world.events.get(.lost));
     const due_ms = (try case.shop.saved(Count, id(1))).due_ms;
-    case.poll_for(2 * limits.lease_keep_ms);
-    try std.testing.expectEqual(0, case.shop.storage.calls.get(.keep));
+    case.poll_for(2 * limits.lease_renew_ms);
+    try std.testing.expectEqual(0, case.shop.storage.calls.get(.renew_lease));
     try std.testing.expectEqual(due_ms, (try case.shop.saved(Count, id(1))).due_ms);
 }
 
-test "a keep on its way does not undo a hand-over" {
+test "a lease renewal on its way does not undo a hand-over" {
     var case: Case = undefined;
     try case.init(1);
     defer case.deinit();
     const world = &case.shop.world;
     world.answer = .hangs;
-    case.shop.storage.delays_ms.set(.keep, 50);
-    while (case.shop.storage.calls.get(.keep) == 0) case.poll();
+    case.shop.storage.delays_ms.set(.renew_lease, 50);
+    while (case.shop.storage.calls.get(.renew_lease) == 0) case.poll();
     case.engine.stop();
     case.poll_for(100);
     try std.testing.expect(case.engine.is_idle());
@@ -146,14 +146,14 @@ test "a clock that steps back does not stop the engine" {
     try std.testing.expect(world.now_ms - start_ms < 2 * limits.look_ms);
 }
 
-test "a keep that fails once does not lose the workflow" {
+test "a lease renewal that fails once does not lose the workflow" {
     var case: Case = undefined;
     try case.init(1);
     defer case.deinit();
     const world = &case.shop.world;
     world.answer = .hangs;
     try case.poll_until(.taken, 1);
-    case.poll_for(limits.lease_keep_ms / 2);
+    case.poll_for(limits.lease_renew_ms / 2);
     world.fuse = .{ .left = 0, .only_fails = true };
     case.poll_for(3 * limits.lease_ms);
     try std.testing.expectEqual(1, world.events.get(.storage_failed));

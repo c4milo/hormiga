@@ -16,7 +16,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
     comptime check_count(Storage, workflows.len);
     return struct {
         const Self = @This();
-        const KeepCall = storage_port.Call(Storage, "keep", storage_port.Keep, storage_module.Held);
+        const RenewLeaseCall = storage_port.Call(Storage, "renew_lease", storage_port.RenewLease, storage_module.Held);
         const TakeCall = storage_port.Call(Storage, "take", storage_port.Take, storage_module.Taken);
         const FindAbandonedCall = storage_port.Call(Storage, "find_abandoned", storage_port.FindAbandoned, ?storage_module.Abandoned);
 
@@ -40,7 +40,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
         const Memory = struct {
             job: [job_size]u8 align(job_alignment),
             write: storage_port.WriteCall(Storage),
-            keep: KeepCall,
+            renew_lease: RenewLeaseCall,
         };
 
         /// It has one place in memory, because its parts point to each other.
@@ -71,8 +71,8 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             const memories = try gpa.alloc(Memory, options.runs_max);
             for (executions, memories) |*execution, *memory| {
                 memory.write = .{ .storage = options.storage };
-                memory.keep = .{ .storage = options.storage };
-                execution.init(&home.scheduler.shared, &memory.job, memory.write.port(), memory.keep.port());
+                memory.renew_lease = .{ .storage = options.storage };
+                execution.init(&home.scheduler.shared, &memory.job, memory.write.port(), memory.renew_lease.port());
             }
             home.storage = options.storage;
             home.context = options.context;

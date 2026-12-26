@@ -10,7 +10,7 @@ const Job = @import("workflow.zig").Job;
 const Progress = @import("progress.zig").Progress;
 
 const Event = event_module.Event;
-const KeepPort = storage_port.Port(storage_port.Keep, storage.Held);
+const RenewLeasePort = storage_port.Port(storage_port.RenewLease, storage.Held);
 const WritePort = storage_port.Port(storage_port.Write, storage.Saved);
 
 /// What all executions of an engine share.
@@ -38,7 +38,7 @@ pub const Execution = struct {
     state: enum { free, runs, saves, stops, leaves, closes },
     job: Job,
     write: WritePort,
-    keep: KeepPort,
+    renew_lease: RenewLeasePort,
 
     record: storage.Record,
     strings: [limits.steps_max + 1][limits.json_bytes_max]u8,
@@ -47,7 +47,7 @@ pub const Execution = struct {
     progress: Progress,
     departure: Departure,
     /// When to keep the lease next.
-    keep_at_ms: u64,
+    renew_at_ms: u64,
     lease_until_ms: u64,
     /// The end of the lease that `keep` asks for.
     lease_asked_ms: u64,
@@ -61,27 +61,27 @@ pub const Execution = struct {
     due_ms: ?u64,
 
     /// The buffers stay without a value: `begin` and the storage fill them.
-    pub fn init(execution: *Execution, shared: *const Shared, memory: *anyopaque, write: WritePort, keep: KeepPort) void {
+    pub fn init(execution: *Execution, shared: *const Shared, memory: *anyopaque, write: WritePort, renew_lease: RenewLeasePort) void {
         execution.shared = shared;
         execution.state = .free;
         execution.job = .{ .memory = memory, .calls = undefined };
         execution.write = write;
-        execution.keep = keep;
+        execution.renew_lease = renew_lease;
         execution.due_ms = null;
     }
 
     /// Runs the workflow that the storage wrote to `record`.
     pub fn begin(execution: *Execution, calls: *const Job.Calls, now_ms: u64, lease_until_ms: u64) void {
-        std.debug.assert(execution.state == .free and !execution.write.is_busy and !execution.keep.is_busy);
+        std.debug.assert(execution.state == .free and !execution.write.is_busy and !execution.renew_lease.is_busy);
         const record = &execution.record;
         std.debug.assert(record.step_count <= limits.steps_max);
         execution.progress = .{ .record = record, .features = execution.shared.features, .strings = &execution.strings };
         execution.lease_until_ms = lease_until_ms;
-        execution.keep_at_ms = now_ms + limits.lease_keep_ms;
+        execution.renew_at_ms = now_ms + limits.lease_renew_ms;
         execution.is_lost = false;
         execution.stuck_at_ms = if (record.attempts >= limits.stuck_attempts) now_ms else record.last_step_ms + limits.stuck_ms;
         execution.due_ms = null;
-        execution.tell(.{ .what = .taken, .attempts = record.attempts });
+        execution.tell(.{ .name = .taken, .attempts = record.attempts });
 
         execution.job.calls = calls;
         execution.state = .runs;
@@ -108,7 +108,7 @@ pub const Execution = struct {
         if (now_ms < execution.stuck_at_ms) return;
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
         const record = &execution.record;
-        execution.tell(.{ .what = .stuck, .attempts = record.attempts, .error_name = record.last_error.slice() });
+        execution.tell(.{ .name = .stuck, .attempts = record.attempts, .error_name = record.last_error.slice() });
     }
 
     fn advance(execution: *Execution, now_ms: u64) bool {
@@ -191,7 +191,7 @@ pub const Execution = struct {
         record.last_step_ms = now_ms;
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
         execution.progress.save = .saved;
-        execution.tell(.{ .what = if (ending == .done) .step_done else .step_refused });
+        execution.tell(.{ .name = if (ending == .done) .step_done else .step_refused });
     }
 
     fn advance_leave(execution: *Execution, now_ms: u64) bool {
@@ -200,8 +200,8 @@ pub const Execution = struct {
             return true;
         }
         if (!execution.write.is_busy) {
-            // A keep that arrives after the write would hold the workflow for one more lease.
-            if (execution.keep.is_busy and execution.keep.poll() == null) return false;
+            // A lease renewal that arrives after the write would hold the workflow for one more lease.
+            if (execution.renew_lease.is_busy and execution.renew_lease.poll() == null) return false;
             execution.begin_leave(now_ms);
         }
         const answer = execution.write.poll() orelse return false;
@@ -226,7 +226,7 @@ pub const Execution = struct {
                 .now_ms = now_ms,
             } } }),
         }
-        execution.write.begin(.{ .lease = record.lease(), .what = .{ .try_later = .{
+        execution.write.begin(.{ .lease = record.lease(), .what = .{ .retry = .{
             .due_ms = execution.try_at_ms,
             .waits = record.waits,
             .attempts = record.attempts,
@@ -252,21 +252,21 @@ pub const Execution = struct {
             .pause => |err| {
                 execution.due_ms = execution.try_at_ms;
                 execution.tell(.{
-                    .what = .waits,
+                    .name = .waits,
                     .error_name = @errorName(err),
                     .attempts = execution.record.attempts,
                     .wait_ms = execution.wait_ms,
                 });
             },
             .end => |ending| execution.tell(switch (ending) {
-                .done => .{ .what = .done },
-                .refused => .{ .what = .refused, .error_name = execution.outcome.slice() },
+                .done => .{ .name = .done },
+                .refused => .{ .name = .refused, .error_name = execution.outcome.slice() },
             }),
         }
     }
 
     fn advance_close(execution: *Execution) bool {
-        if (execution.keep.is_busy and execution.keep.poll() == null) return false;
+        if (execution.renew_lease.is_busy and execution.renew_lease.poll() == null) return false;
         execution.state = .free;
         return false;
     }
@@ -281,20 +281,20 @@ pub const Execution = struct {
     /// Keeps the lease while the function runs. A lease that ends stops the function, because another
     /// process can have the workflow by then.
     fn poll_keep(execution: *Execution, now_ms: u64) void {
-        if (execution.keep.is_busy) {
-            if (execution.keep.poll()) |answer| execution.end_keep(answer);
+        if (execution.renew_lease.is_busy) {
+            if (execution.renew_lease.poll()) |answer| execution.end_renew_lease(answer);
         }
         if (now_ms >= execution.lease_until_ms) execution.lose();
         // A clock that steps back must not put this off.
-        execution.keep_at_ms = @min(execution.keep_at_ms, now_ms + limits.lease_keep_ms);
-        if (execution.is_lost or execution.keep.is_busy or now_ms < execution.keep_at_ms) return;
+        execution.renew_at_ms = @min(execution.renew_at_ms, now_ms + limits.lease_renew_ms);
+        if (execution.is_lost or execution.renew_lease.is_busy or now_ms < execution.renew_at_ms) return;
         execution.lease_asked_ms = now_ms + limits.lease_ms;
-        execution.keep_at_ms = now_ms + limits.lease_keep_ms;
-        execution.keep.begin(.{ execution.record.lease(), execution.lease_asked_ms });
-        if (execution.keep.poll()) |answer| execution.end_keep(answer);
+        execution.renew_at_ms = now_ms + limits.lease_renew_ms;
+        execution.renew_lease.begin(.{ execution.record.lease(), execution.lease_asked_ms });
+        if (execution.renew_lease.poll()) |answer| execution.end_renew_lease(answer);
     }
 
-    fn end_keep(execution: *Execution, answer: anyerror!storage.Held) void {
+    fn end_renew_lease(execution: *Execution, answer: anyerror!storage.Held) void {
         const held = answer catch |err| return execution.tell_failure(err);
         if (held == .lost) execution.lose() else execution.lease_until_ms = execution.lease_asked_ms;
     }
@@ -302,11 +302,11 @@ pub const Execution = struct {
     fn lose(execution: *Execution) void {
         if (execution.is_lost) return;
         execution.is_lost = true;
-        execution.tell(.{ .what = .lost });
+        execution.tell(.{ .name = .lost });
     }
 
     fn tell_failure(execution: *Execution, err: anyerror) void {
-        execution.tell(.{ .what = .storage_failed, .error_name = @errorName(err) });
+        execution.tell(.{ .name = .storage_failed, .error_name = @errorName(err) });
     }
 
     /// Sends an event with the names of the workflow and of its step.
@@ -329,8 +329,8 @@ pub const Execution = struct {
         const never_ms = std.math.maxInt(u64);
         if (execution.state == .free) return never_ms;
         if (!execution.needs_lease()) return execution.stuck_at_ms;
-        const keep_at_ms = if (execution.keep.is_busy) never_ms else execution.keep_at_ms;
-        return @min(execution.stuck_at_ms, execution.lease_until_ms, keep_at_ms);
+        const renew_at_ms = if (execution.renew_lease.is_busy) never_ms else execution.renew_at_ms;
+        return @min(execution.stuck_at_ms, execution.lease_until_ms, renew_at_ms);
     }
 };
 

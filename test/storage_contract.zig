@@ -38,8 +38,8 @@ pub fn Contract(comptime Storage: type) type {
             return self.wait(self.storage.save_step(lease, .{ .name = "charge", .id = id, .ending = .refused, .text = text, .now_ms = 20 }));
         }
 
-        fn try_later(self: Self, lease: storage.Lease, due_ms: u64) !storage.Held {
-            return self.wait(self.storage.try_later(lease, .{ .due_ms = due_ms, .waits = 3, .attempts = 2, .last_error = "NoAnswer" }));
+        fn retry(self: Self, lease: storage.Lease, due_ms: u64) !storage.Held {
+            return self.wait(self.storage.retry(lease, .{ .due_ms = due_ms, .waits = 3, .attempts = 2, .last_error = "NoAnswer" }));
         }
 
         fn end(self: Self, lease: storage.Lease) !storage.Held {
@@ -69,13 +69,13 @@ fn settle_nothing() anyerror!void {}
 
 fn check_old_fence(comptime Storage: type, contract: Contract(Storage), old: storage.Lease) !void {
     try std.testing.expectEqual(.lost, try contract.save(old, null, "One"));
-    try std.testing.expectEqual(.lost, try contract.wait(contract.storage.keep(old, 500)));
-    try std.testing.expectEqual(.lost, try contract.try_later(old, 0));
+    try std.testing.expectEqual(.lost, try contract.wait(contract.storage.renew_lease(old, 500)));
+    try std.testing.expectEqual(.lost, try contract.retry(old, 0));
     try std.testing.expectEqual(.lost, try contract.end(old));
 }
 
 fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *storage.Record, next: *storage.Record) !void {
-    try std.testing.expectEqual(.held, try contract.try_later(held.lease(), 200));
+    try std.testing.expectEqual(.held, try contract.retry(held.lease(), 200));
     try std.testing.expectEqual(.taken, try contract.take(200, held));
     try std.testing.expectEqual(3, held.waits);
     try std.testing.expectEqual(2, held.attempts);
@@ -84,7 +84,7 @@ fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *s
     try std.testing.expectEqual(.saved, try contract.save(held.lease(), null, "Two"));
     try std.testing.expectEqual(.exists, try contract.save(held.lease(), null, "Three"));
     try std.testing.expectEqual(.saved, try contract.save(held.lease(), .nil, "Four"));
-    try std.testing.expectEqual(.held, try contract.wait(contract.storage.keep(held.lease(), 400)));
+    try std.testing.expectEqual(.held, try contract.wait(contract.storage.renew_lease(held.lease(), 400)));
     try std.testing.expectEqual(storage.Taken{ .nothing = 400 }, try contract.take(399, next));
     try std.testing.expectEqual(.taken, try contract.take(400, next));
     try check_steps(next);

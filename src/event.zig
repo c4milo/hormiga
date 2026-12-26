@@ -3,7 +3,7 @@ const stdx = @import("stdx");
 const storage = @import("storage.zig");
 
 pub const Event = struct {
-    what: What,
+    name: Name,
     /// Empty when the event is about no workflow, as `storage_failed` can be.
     kind: []const u8 = "",
     id: stdx.uuid.Uuid = .nil,
@@ -19,7 +19,7 @@ pub const Event = struct {
     /// How long an abandoned workflow has been due.
     late_ms: u64 = 0,
 
-    pub const What = enum {
+    pub const Name = enum {
         /// This process took the workflow.
         taken,
         step_done,

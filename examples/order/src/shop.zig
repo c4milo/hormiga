@@ -31,7 +31,7 @@ pub const Shop = struct {
 
     /// Hears what happens. A real program writes a log line and counts a metric.
     pub fn observe(shop: *Shop, event: *const hormiga.Event) void {
-        switch (event.what) {
+        switch (event.name) {
             .step_done => shop.print("  saved \"{s}\"\n", .{event.step}),
             .waits => shop.print("  \"{s}\" got {s}, and is tried again later\n", .{ event.step, event.error_name }),
             .done => shop.is_done = true,

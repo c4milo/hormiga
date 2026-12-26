@@ -6,7 +6,7 @@ const world_module = @import("world");
 const World = world_module.World;
 const storage = hormiga.storage;
 
-pub const Operation = enum { start, take, save_step, try_later, keep, end, find_abandoned };
+pub const Operation = enum { start, take, save_step, retry, renew_lease, end, find_abandoned };
 
 pub fn FragileStorage(comptime Inner: type) type {
     return struct {
@@ -32,12 +32,12 @@ pub fn FragileStorage(comptime Inner: type) type {
             return .{ .storage = self, .call = self.inner.save_step(lease, step) };
         }
 
-        pub fn try_later(self: *Self, lease: storage.Lease, later: storage.Later) Call(.try_later, storage.Held) {
-            return .{ .storage = self, .call = self.inner.try_later(lease, later) };
+        pub fn retry(self: *Self, lease: storage.Lease, next_try: storage.Retry) Call(.retry, storage.Held) {
+            return .{ .storage = self, .call = self.inner.retry(lease, next_try) };
         }
 
-        pub fn keep(self: *Self, lease: storage.Lease, until_ms: u64) Call(.keep, storage.Held) {
-            return .{ .storage = self, .call = self.inner.keep(lease, until_ms) };
+        pub fn renew_lease(self: *Self, lease: storage.Lease, until_ms: u64) Call(.renew_lease, storage.Held) {
+            return .{ .storage = self, .call = self.inner.renew_lease(lease, until_ms) };
         }
 
         pub fn end(self: *Self, lease: storage.Lease, ended: storage.End) Call(.end, storage.Held) {
