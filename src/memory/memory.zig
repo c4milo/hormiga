@@ -47,8 +47,8 @@ pub const Memory = struct {
 
     const TakeArguments = struct { storage.Look, *storage.Record };
     const SaveArguments = struct { storage.Lease, storage.Step };
-    const LaterArguments = struct { storage.Lease, storage.Later };
-    const KeepArguments = struct { storage.Lease, u64 };
+    const RetryArguments = struct { storage.Lease, storage.Retry };
+    const RenewLeaseArguments = struct { storage.Lease, u64 };
     const EndArguments = struct { storage.Lease, storage.End };
 
     pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Memory {
@@ -75,11 +75,11 @@ pub const Memory = struct {
         return .{ .memory = memory, .arguments = .{ lease, step } };
     }
 
-    pub fn try_later(memory: *Memory, lease: storage.Lease, later: storage.Later) Call(apply_try_later) {
-        return .{ .memory = memory, .arguments = .{ lease, later } };
+    pub fn retry(memory: *Memory, lease: storage.Lease, next_try: storage.Retry) Call(apply_retry) {
+        return .{ .memory = memory, .arguments = .{ lease, next_try } };
     }
 
-    pub fn keep(memory: *Memory, lease: storage.Lease, until_ms: u64) Call(apply_keep) {
+    pub fn renew_lease(memory: *Memory, lease: storage.Lease, until_ms: u64) Call(apply_renew_lease) {
         return .{ .memory = memory, .arguments = .{ lease, until_ms } };
     }
 
@@ -195,17 +195,17 @@ pub const Memory = struct {
         return .saved;
     }
 
-    fn apply_try_later(memory: *Memory, arguments: LaterArguments) Error!storage.Held {
-        const lease, const later = arguments;
+    fn apply_retry(memory: *Memory, arguments: RetryArguments) Error!storage.Held {
+        const lease, const next_try = arguments;
         const workflow = &memory.workflows[memory.index_held(lease) orelse return .lost];
-        workflow.due_ms = later.due_ms;
-        workflow.waits = later.waits;
-        workflow.attempts = later.attempts;
-        workflow.last_error = .cut(later.last_error);
+        workflow.due_ms = next_try.due_ms;
+        workflow.waits = next_try.waits;
+        workflow.attempts = next_try.attempts;
+        workflow.last_error = .cut(next_try.last_error);
         return .held;
     }
 
-    fn apply_keep(memory: *Memory, arguments: KeepArguments) Error!storage.Held {
+    fn apply_renew_lease(memory: *Memory, arguments: RenewLeaseArguments) Error!storage.Held {
         const lease, const until_ms = arguments;
         memory.workflows[memory.index_held(lease) orelse return .lost].due_ms = until_ms;
         return .held;

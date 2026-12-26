@@ -136,7 +136,7 @@ pub fn ShopOn(comptime Backing: type) type {
         }
 
         /// Rounds until `count` events of this kind were seen.
-        pub fn round_until(shop: *Self, engine: anytype, what: hormiga.Event.What, count: u32) !void {
+        pub fn round_until(shop: *Self, engine: anytype, what: hormiga.Event.Name, count: u32) !void {
             for (0..rounds_max) |_| {
                 if (shop.world.events.get(what) >= count) return;
                 try shop.round(engine);

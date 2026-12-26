@@ -29,7 +29,7 @@ pub fn Port(comptime Request: type, comptime Answer: type) type {
 
 pub const Take = struct { storage.Look, *storage.Record };
 /// The lease, and its new end.
-pub const Keep = struct { storage.Lease, u64 };
+pub const RenewLease = struct { storage.Lease, u64 };
 /// The time before which an abandoned workflow was due.
 pub const FindAbandoned = struct { u64 };
 
@@ -37,7 +37,7 @@ pub const Write = struct {
     lease: storage.Lease,
     what: union(enum) {
         save_step: storage.Step,
-        try_later: storage.Later,
+        retry: storage.Retry,
         end: storage.End,
     },
 };
@@ -74,7 +74,7 @@ pub fn WriteCall(comptime Storage: type) type {
         storage: *Storage,
         pending: union(enum) {
             save_step: storage.Pending(Storage, "save_step"),
-            try_later: storage.Pending(Storage, "try_later"),
+            retry: storage.Pending(Storage, "retry"),
             end: storage.Pending(Storage, "end"),
         } = undefined,
 
@@ -86,7 +86,7 @@ pub fn WriteCall(comptime Storage: type) type {
             const self: *Self = @ptrCast(@alignCast(memory));
             self.pending = switch (write.what) {
                 .save_step => |step| .{ .save_step = self.storage.save_step(write.lease, step) },
-                .try_later => |later| .{ .try_later = self.storage.try_later(write.lease, later) },
+                .retry => |next_try| .{ .retry = self.storage.retry(write.lease, next_try) },
                 .end => |end| .{ .end = self.storage.end(write.lease, end) },
             };
         }

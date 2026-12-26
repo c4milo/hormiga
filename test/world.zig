@@ -55,15 +55,15 @@ pub const World = struct {
     calls: u32 = 0,
     /// The end of the key that the bank always declines.
     declined: ?[]const u8 = null,
-    events: std.enums.EnumArray(hormiga.Event.What, u32) = .initFill(0),
+    events: std.enums.EnumArray(hormiga.Event.Name, u32) = .initFill(0),
     last_wait_ms: u64 = 0,
     last_attempts: u32 = 0,
     last_error: hormiga.storage.ErrorName = .{},
 
     pub fn observe(world: *World, event: *const hormiga.Event) void {
-        world.events.getPtr(event.what).* += 1;
+        world.events.getPtr(event.name).* += 1;
         world.last_error = .cut(event.error_name);
-        if (event.what != .waits) return;
+        if (event.name != .waits) return;
         world.last_wait_ms = event.wait_ms;
         world.last_attempts = event.attempts;
     }

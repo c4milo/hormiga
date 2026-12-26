@@ -28,8 +28,8 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
 
         const Take = take_query.Take(Client, ClientQueries);
         const Start = OrElse(One(statements.StartWorkflow, storage.Started, started), .exists);
-        const TryLater = OrElse(One(statements.TryWorkflowLater, storage.Held, held), .lost);
-        const Keep = OrElse(One(statements.KeepWorkflow, storage.Held, held), .lost);
+        const Retry = OrElse(One(statements.RetryWorkflow, storage.Held, held), .lost);
+        const RenewLease = OrElse(One(statements.RenewLease, storage.Held, held), .lost);
         const End = OrElse(One(statements.EndWorkflow, storage.Held, held), .lost);
         const SaveStep = OrElse(One(statements.SaveStep, storage.Saved, saved), .lost);
         const FindAbandoned = One(statements.FindAbandonedWorkflow, storage.Abandoned, abandoned);
@@ -62,19 +62,19 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
             }, self.request()) };
         }
 
-        pub fn try_later(self: *Self, lease: storage.Lease, later: storage.Later) TryLater {
+        pub fn retry(self: *Self, lease: storage.Lease, next_try: storage.Retry) Retry {
             return .{ .query = .init(self.client, .{
                 .kind = lease.kind,
                 .id = rows.uuid_of(lease.id),
                 .fence = rows.fence_of(lease.fence),
-                .due = rows.timestamp(later.due_ms),
-                .waits = later.waits,
-                .attempts = later.attempts,
-                .last_error = later.last_error,
+                .due = rows.timestamp(next_try.due_ms),
+                .waits = next_try.waits,
+                .attempts = next_try.attempts,
+                .last_error = next_try.last_error,
             }, self.request()) };
         }
 
-        pub fn keep(self: *Self, lease: storage.Lease, until_ms: u64) Keep {
+        pub fn renew_lease(self: *Self, lease: storage.Lease, until_ms: u64) RenewLease {
             return .{ .query = .init(self.client, .{
                 .kind = lease.kind,
                 .id = rows.uuid_of(lease.id),

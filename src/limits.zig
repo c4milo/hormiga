@@ -22,7 +22,7 @@ pub const wait_last_ms: u64 = 30_000;
 /// How long a process holds a workflow without a word to the storage.
 pub const lease_ms: u64 = 30_000;
 /// How often a process keeps its lease: three times in each lease, so one lost answer is no harm.
-pub const lease_keep_ms: u64 = 10_000;
+pub const lease_renew_ms: u64 = 10_000;
 
 /// The tries without an answer, since the last finished step, that make a workflow stuck.
 pub const stuck_attempts: u32 = 10;
@@ -43,6 +43,6 @@ pub const key_bytes_max: usize = kind_bytes_max + 1 + stdx.uuid.constants.text_l
 
 comptime {
     if (key_bytes_max > 255) @compileError("a key must fit where Stripe takes it");
-    if (lease_keep_ms * 2 >= lease_ms) @compileError("a lease must live through one lost answer");
+    if (lease_renew_ms * 2 >= lease_ms) @compileError("a lease must live through one lost answer");
     if (wait_first_ms < 2) @compileError("half of the first wait must not be zero");
 }

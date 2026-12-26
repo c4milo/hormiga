@@ -37,13 +37,13 @@ pub const SaveStep = Statement(
     struct { kind: []const u8, workflow_id: Uuid, fence: i64, name: []const u8, step_id: ?Uuid, now: Timestamp, result: ?Json, refusal: ?[]const u8 },
     struct { is_saved: bool },
 );
-pub const TryWorkflowLater = Statement(
-    "try_workflow_later",
+pub const RetryWorkflow = Statement(
+    "retry_workflow",
     struct { kind: []const u8, id: Uuid, fence: i64, due: Timestamp, waits: i64, attempts: i64, last_error: []const u8 },
     Touched,
 );
-pub const KeepWorkflow = Statement(
-    "keep_workflow",
+pub const RenewLease = Statement(
+    "renew_lease",
     struct { kind: []const u8, id: Uuid, fence: i64, due: Timestamp },
     Touched,
 );
@@ -59,8 +59,8 @@ pub const FindAbandonedWorkflow = Statement(
 );
 
 pub const all = [_]type{
-    StartWorkflow,    TakeWorkflow, ListSteps,   FindNextDue,           SaveStep,
-    TryWorkflowLater, KeepWorkflow, EndWorkflow, FindAbandonedWorkflow,
+    StartWorkflow, TakeWorkflow, ListSteps,   FindNextDue,           SaveStep,
+    RetryWorkflow, RenewLease,   EndWorkflow, FindAbandonedWorkflow,
 };
 
 /// The statement of the file `file_name` in `sql/`.
