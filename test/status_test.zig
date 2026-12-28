@@ -59,3 +59,22 @@ test "a saved ending that the program does not know is an error" {
     workflow.outcome.set("BankClosed");
     try std.testing.expectError(error.SavedValueUnreadable, shop.status(&engine, ShipOrder, id(1), &strings));
 }
+
+test "an idle engine looks for work as often as the program says" {
+    var shop: Shop = undefined;
+    try shop.init();
+    defer shop.deinit();
+    const look_ms = 60_000;
+    var engine: Engine = try .init(gpa, .{
+        .context = &shop.world,
+        .storage = &shop.storage,
+        .seed = 1,
+        .look_ms = look_ms,
+        .features = .target(),
+    });
+    defer engine.deinit(gpa);
+    const start_ms = shop.world.now_ms;
+    while (shop.world.now_ms < start_ms + 10 * look_ms) try shop.round(&engine);
+    const looks = shop.storage.calls.get(.take);
+    try std.testing.expect(looks >= 9 and looks <= 11);
+}

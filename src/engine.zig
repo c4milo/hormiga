@@ -34,6 +34,9 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             seed: u64,
             /// From `stdx.platform.CpuFeatures.detect()`, once when the program starts.
             features: stdx.platform.CpuFeatures,
+            /// How often an idle engine looks for work that another process left or started. A storage that charges
+            /// for each request wants a longer time.
+            look_ms: u64 = limits.look_ms,
             /// Hears each event. It must not call the engine.
             observe: *const fn (Context, *const Event) void = ignore,
         };
@@ -65,7 +68,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
 
         /// Allocates all that the engine ever uses.
         pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Self {
-            std.debug.assert(options.runs_max > 0);
+            std.debug.assert(options.runs_max > 0 and options.look_ms > 0);
             const home = try gpa.create(Home);
             errdefer gpa.destroy(home);
             const executions = try gpa.alloc(Execution, options.runs_max);
@@ -92,6 +95,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
                 .executions = executions,
                 .known = &known,
                 .jobs = &jobs,
+                .look_ms = options.look_ms,
                 .take = home.take.port(),
                 .find_abandoned = home.find_abandoned.port(),
             };

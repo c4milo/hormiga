@@ -20,6 +20,8 @@ pub const Scheduler = struct {
     filled: usize = 0,
     lease_until_ms: u64 = 0,
     look_at_ms: u64 = 0,
+    /// How often an idle engine looks for work.
+    look_ms: u64,
 
     find_abandoned: storage_port.Port(storage_port.FindAbandoned, ?storage.Abandoned),
     abandoned_look_at_ms: ?u64 = null,
@@ -27,7 +29,7 @@ pub const Scheduler = struct {
     /// Gives each execution its turn, and returns the time at which it needs the next poll.
     pub fn poll(scheduler: *Scheduler, now_ms: u64) u64 {
         scheduler.poll_take(now_ms);
-        var next_ms = now_ms + limits.look_ms;
+        var next_ms = now_ms + scheduler.look_ms;
         for (scheduler.executions) |*execution| {
             const goes_on = execution.poll(now_ms);
             next_ms = @min(next_ms, if (goes_on) now_ms else execution.next_ms());
@@ -61,7 +63,7 @@ pub const Scheduler = struct {
             if (!scheduler.take.is_busy and !scheduler.begin_take(now_ms)) return;
             const answer = scheduler.take.poll() orelse return;
             const taken = answer catch |err| {
-                scheduler.look_by(now_ms + limits.look_ms);
+                scheduler.look_by(now_ms + scheduler.look_ms);
                 return scheduler.emit_failure(err);
             };
             switch (taken) {
@@ -71,7 +73,7 @@ pub const Scheduler = struct {
                     execution.begin(scheduler.job_of(&execution.record), now_ms, scheduler.lease_until_ms);
                 },
                 .nothing => |due_ms| {
-                    scheduler.look_by(now_ms + limits.look_ms);
+                    scheduler.look_by(now_ms + scheduler.look_ms);
                     return scheduler.look_by(@max(due_ms orelse return, now_ms));
                 },
             }
@@ -80,7 +82,7 @@ pub const Scheduler = struct {
 
     fn begin_take(scheduler: *Scheduler, now_ms: u64) bool {
         // A clock that steps back must not put the look off.
-        scheduler.look_by(now_ms + limits.look_ms);
+        scheduler.look_by(now_ms + scheduler.look_ms);
         if (scheduler.shared.stopping or now_ms < scheduler.look_at_ms) return false;
         scheduler.filled = scheduler.free_execution() orelse return false;
         scheduler.lease_until_ms = now_ms + limits.lease_ms;
