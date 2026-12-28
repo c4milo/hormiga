@@ -69,8 +69,8 @@ fn count_points(comptime Shop: type) !u32 {
 pub fn check_two_crashes(comptime Shop: type) !void {
     const points = try count_points(Shop);
     try std.testing.expect(points > 20);
-    // The second processes that took the workflow, and those that ended while they had it.
-    var taken: u32 = 0;
+    // The second processes that claimed the workflow, and those that ended while they had it.
+    var claimed: u32 = 0;
     var ended: u32 = 0;
     for (0..points) |first| {
         for (0..points) |second| {
@@ -84,13 +84,13 @@ pub fn check_two_crashes(comptime Shop: type) !void {
             shop.world.now_ms += hormiga.limits.lease_ms;
             const fence = (try shop.saved(ShipOrder, shop_module.id(1))).fence;
             if (!try is_ended(&shop)) try run_process(Shop, &shop, @intCast(second));
-            taken += @intFromBool((try shop.saved(ShipOrder, shop_module.id(1))).fence > fence);
+            claimed += @intFromBool((try shop.saved(ShipOrder, shop_module.id(1))).fence > fence);
             ended += @intFromBool(shop.world.fuse.is_burnt);
             if (!try is_ended(&shop)) try run_process(Shop, &shop, null);
             try check_shipped(&shop);
         }
     }
-    try std.testing.expect(taken > points * points / 2);
+    try std.testing.expect(claimed > points * points / 2);
     try std.testing.expect(ended > points * points / 4);
 }
 

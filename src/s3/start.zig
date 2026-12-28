@@ -97,12 +97,12 @@ pub const FindStatus = struct {
     pub fn go_on(_: *FindStatus, exchange: *Exchange, answer: exchange_module.Answer) Error!?Answer {
         switch (answer) {
             .done => {},
-            .absent => return .absent,
+            .absent => return .not_found,
             else => return exchange_module.error_of(answer),
         }
         var strings: document_module.Strings = undefined;
         const head = try exchange.read_head(&strings);
-        const ending = head.ending orelse return .unfinished;
+        const ending = head.ending orelse return .running;
         return .{ .ended = .{ .ending = ending, .text = storage.Json.from(head.outcome).? } };
     }
 };

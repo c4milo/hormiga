@@ -26,7 +26,7 @@ pub const Workflow = struct {
     /// The result, or the name of the refusal.
     outcome: storage.Json,
     fence: u64,
-    /// When a process may take it: the next try, or the end of the lease of the process that has it.
+    /// When a process may claim it: the next try, or the end of the lease of the process that has it.
     due_ms: u64,
     waits: u32,
     attempts: u32,
@@ -45,7 +45,7 @@ pub const Memory = struct {
     /// `NoSpaceLeft` says that `Options.workflows_max` or `Options.steps_max` is reached.
     pub const Error = error{NoSpaceLeft};
 
-    const TakeArguments = struct { storage.Look, *storage.Record };
+    const ClaimArguments = struct { storage.ClaimRequest, *storage.Record };
     const SaveArguments = struct { storage.Lease, storage.Step };
     const RetryArguments = struct { storage.Lease, storage.Retry };
     const RenewLeaseArguments = struct { storage.Lease, u64 };
@@ -67,8 +67,8 @@ pub const Memory = struct {
         return .{ .memory = memory, .arguments = new };
     }
 
-    pub fn take(memory: *Memory, look: storage.Look, record: *storage.Record) Call(apply_take) {
-        return .{ .memory = memory, .arguments = .{ look, record } };
+    pub fn claim(memory: *Memory, request: storage.ClaimRequest, record: *storage.Record) Call(apply_claim) {
+        return .{ .memory = memory, .arguments = .{ request, record } };
     }
 
     pub fn save_step(memory: *Memory, lease: storage.Lease, step: storage.Step) Call(apply_save_step) {
@@ -91,7 +91,7 @@ pub const Memory = struct {
         return .{ .memory = memory, .arguments = due_before_ms };
     }
 
-    pub fn find_status(memory: *Memory, wanted: storage.Find) Call(apply_find_status) {
+    pub fn find_status(memory: *Memory, wanted: storage.StatusRequest) Call(apply_find_status) {
         return .{ .memory = memory, .arguments = wanted };
     }
 
@@ -135,13 +135,13 @@ pub const Memory = struct {
         return .started;
     }
 
-    fn apply_take(memory: *Memory, arguments: TakeArguments) Error!storage.Taken {
-        const look, const record = arguments;
-        const index = memory.first_due(look.known) orelse return .{ .nothing = null };
+    fn apply_claim(memory: *Memory, arguments: ClaimArguments) Error!storage.Claimed {
+        const request, const record = arguments;
+        const index = memory.first_due(request.known) orelse return .{ .none_due = null };
         const workflow = &memory.workflows[index];
-        if (workflow.due_ms > look.now_ms) return .{ .nothing = workflow.due_ms };
+        if (workflow.due_ms > request.now_ms) return .{ .none_due = workflow.due_ms };
         workflow.fence += 1;
-        workflow.due_ms = look.lease_until_ms;
+        workflow.due_ms = request.lease_until_ms;
         record.kind = workflow.kind;
         record.id = workflow.id;
         record.version = workflow.version;
@@ -157,7 +157,7 @@ pub const Memory = struct {
             record.steps[record.step_count] = step.record;
             record.step_count += 1;
         }
-        return .taken;
+        return .claimed;
     }
 
     fn first_due(memory: *const Memory, known: []const storage.Known) ?usize {
@@ -233,9 +233,9 @@ pub const Memory = struct {
         return .{ .kind = workflow.kind, .id = workflow.id, .version = workflow.version, .due_ms = workflow.due_ms };
     }
 
-    fn apply_find_status(memory: *Memory, wanted: storage.Find) Error!storage.Status {
-        const workflow = memory.find(wanted.kind, wanted.id) orelse return .absent;
-        const ending = workflow.ending orelse return .unfinished;
+    fn apply_find_status(memory: *Memory, wanted: storage.StatusRequest) Error!storage.Status {
+        const workflow = memory.find(wanted.kind, wanted.id) orelse return .not_found;
+        const ending = workflow.ending orelse return .running;
         return .{ .ended = .{ .ending = ending, .text = workflow.outcome } };
     }
 };

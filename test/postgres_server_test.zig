@@ -3,7 +3,7 @@
 const std = @import("std");
 const hormiga = @import("hormiga");
 const trompa = @import("trompa");
-const looks = @import("postgres_looks.zig");
+const test_queries = @import("postgres_queries.zig");
 const programs = @import("postgres_program.zig");
 
 const storage = hormiga.storage;
@@ -53,7 +53,7 @@ fn start(of: *Storage, id: hormiga.Uuid, now_ms: u64) !void {
     try std.testing.expectEqual(.started, try finish(first, &call));
 }
 
-fn look(now_ms: u64) storage.Look {
+fn request_at(now_ms: u64) storage.ClaimRequest {
     return .{ .known = &known, .now_ms = now_ms, .lease_until_ms = now_ms + 100 };
 }
 
@@ -61,7 +61,7 @@ fn charged(now_ms: u64) storage.Step {
     return .{ .name = "charge", .id = null, .ending = .done, .text = "1", .now_ms = now_ms };
 }
 
-fn is_asleep(row: *const looks.FindSleeper.Row) bool {
+fn is_asleep(row: *const test_queries.FindSleeper.Row) bool {
     return row.is_asleep;
 }
 
@@ -70,7 +70,7 @@ fn hold_up(call: anytype) !void {
     for (0..turns_max) |_| {
         if (call.wait_poll() != null) return error.EndedTooSoon;
         try first.turn();
-        if (try second.ask(looks.FindSleeper, .{}, is_asleep)) return;
+        if (try second.ask(test_queries.FindSleeper, .{}, is_asleep)) return;
     }
     return error.NeverHeldUp;
 }
@@ -79,7 +79,7 @@ fn new_records() !*[2]storage.Record {
     return gpa.create([2]storage.Record);
 }
 
-test "two processes that take at once get two workflows" {
+test "two processes that claim at once get two workflows" {
     var storages = try open_both();
     const records = try new_records();
     defer gpa.destroy(records);
@@ -87,24 +87,24 @@ test "two processes that take at once get two workflows" {
     try start(&storages[0], other_id, 20);
     try sleep_in("UPDATE", "hormiga_workflows", "id");
 
-    var slow = storages[0].take(look(30), &records[0]);
+    var slow = storages[0].claim(request_at(30), &records[0]);
     try hold_up(&slow);
-    var quick = storages[1].take(look(30), &records[1]);
-    try std.testing.expectEqual(.taken, try finish(second, &quick));
+    var quick = storages[1].claim(request_at(30), &records[1]);
+    try std.testing.expectEqual(.claimed, try finish(second, &quick));
     try std.testing.expectEqual(null, slow.wait_poll());
-    try std.testing.expectEqual(.taken, try finish(first, &slow));
+    try std.testing.expectEqual(.claimed, try finish(first, &slow));
     try std.testing.expectEqual(slow_id, records[0].id);
     try std.testing.expectEqual(other_id, records[1].id);
 }
 
-test "the workflow that is due first is taken first" {
+test "the workflow that is due first is claimed first" {
     var storages = try open_both();
     const records = try new_records();
     defer gpa.destroy(records);
     try start(&storages[0], other_id, 20);
     try start(&storages[0], slow_id, 10);
-    var take = storages[1].take(look(30), &records[0]);
-    try std.testing.expectEqual(.taken, try finish(second, &take));
+    var claim = storages[1].claim(request_at(30), &records[0]);
+    try std.testing.expectEqual(.claimed, try finish(second, &claim));
     try std.testing.expectEqual(slow_id, records[0].id);
 }
 
@@ -113,37 +113,37 @@ test "a save that waits for a new lease is refused" {
     const records = try new_records();
     defer gpa.destroy(records);
     try start(&storages[0], slow_id, 10);
-    var take = storages[0].take(look(10), &records[0]);
-    try std.testing.expectEqual(.taken, try finish(first, &take));
+    var claim = storages[0].claim(request_at(10), &records[0]);
+    try std.testing.expectEqual(.claimed, try finish(first, &claim));
     try sleep_in("UPDATE", "hormiga_workflows", "id");
 
     // The next process has the row, and its new fence is not committed yet.
-    var next = storages[0].take(look(200), &records[1]);
+    var next = storages[0].claim(request_at(200), &records[1]);
     try hold_up(&next);
     var late = storages[1].save_step(records[0].lease(), charged(200));
     try std.testing.expectEqual(.lost, try finish(second, &late));
-    try std.testing.expectEqual(.taken, try finish(first, &next));
+    try std.testing.expectEqual(.claimed, try finish(first, &next));
     try std.testing.expectEqual(records[0].fence + 1, records[1].fence);
     try std.testing.expectEqual(0, records[1].step_count);
 }
 
-test "no process takes a workflow while a step of it is saved" {
+test "no process claims a workflow while a step of it is saved" {
     var storages = try open_both();
     const records = try new_records();
     defer gpa.destroy(records);
     try start(&storages[0], slow_id, 10);
-    var take = storages[0].take(look(10), &records[0]);
-    try std.testing.expectEqual(.taken, try finish(first, &take));
+    var claim = storages[0].claim(request_at(10), &records[0]);
+    try std.testing.expectEqual(.claimed, try finish(first, &claim));
     try sleep_in("INSERT", "hormiga_steps", "workflow_id");
 
     // The lease has ended, but the save came first.
     var save = storages[0].save_step(records[0].lease(), charged(200));
     try hold_up(&save);
-    var early = storages[1].take(look(200), &records[1]);
-    try std.testing.expectEqual(storage.Taken{ .nothing = null }, try finish(second, &early));
+    var early = storages[1].claim(request_at(200), &records[1]);
+    try std.testing.expectEqual(storage.Claimed{ .none_due = null }, try finish(second, &early));
     try std.testing.expectEqual(.saved, try finish(first, &save));
-    var next = storages[1].take(look(200), &records[1]);
-    try std.testing.expectEqual(.taken, try finish(second, &next));
+    var next = storages[1].claim(request_at(200), &records[1]);
+    try std.testing.expectEqual(.claimed, try finish(second, &next));
     try std.testing.expectEqual(1, records[1].step_count);
 }
 
@@ -152,8 +152,8 @@ test "a connection that ends in a save saves nothing, and the next save works" {
     const records = try new_records();
     defer gpa.destroy(records);
     try start(&storages[0], slow_id, 10);
-    var take = storages[0].take(look(10), &records[0]);
-    try std.testing.expectEqual(.taken, try finish(first, &take));
+    var claim = storages[0].claim(request_at(10), &records[0]);
+    try std.testing.expectEqual(.claimed, try finish(first, &claim));
     try sleep_in("INSERT", "hormiga_steps", "workflow_id");
 
     var save = storages[0].save_step(records[0].lease(), charged(20));
@@ -181,8 +181,8 @@ test "a query that takes too long gives an error in time" {
     const records = try new_records();
     defer gpa.destroy(records);
     storages[0].timeout = .fromMilliseconds(100);
-    var take = storages[0].take(look(10), &records[0]);
-    try std.testing.expectError(error.DatabaseUnavailable, finish(first, &take));
+    var claim = storages[0].claim(request_at(10), &records[0]);
+    try std.testing.expectError(error.DatabaseUnavailable, finish(first, &claim));
 }
 
 test "tables that are not there are an error, and not a crash" {
@@ -215,16 +215,16 @@ test "the largest workflow comes back whole" {
     const text = "\"" ++ "a" ** (hormiga.limits.json_bytes_max - 2) ++ "\"";
     var is_new = storages[0].start(.{ .kind = kind, .id = slow_id, .version = 1, .input = text, .now_ms = 10 });
     try std.testing.expectEqual(.started, try finish(first, &is_new));
-    var take = storages[0].take(look(10), &records[0]);
-    try std.testing.expectEqual(.taken, try finish(first, &take));
+    var claim = storages[0].claim(request_at(10), &records[0]);
+    try std.testing.expectEqual(.claimed, try finish(first, &claim));
     const name = "n" ** hormiga.limits.step_name_bytes_max;
     for (0..hormiga.limits.steps_max) |index| {
         const id: hormiga.Uuid = .{ .bytes = @splat(@intCast(index)) };
         var save = storages[0].save_step(records[0].lease(), .{ .name = name, .id = id, .ending = .done, .text = text, .now_ms = 20 });
         try std.testing.expectEqual(.saved, try finish(first, &save));
     }
-    var next = storages[1].take(look(200), &records[1]);
-    try std.testing.expectEqual(.taken, try finish(second, &next));
+    var next = storages[1].claim(request_at(200), &records[1]);
+    try std.testing.expectEqual(.claimed, try finish(second, &next));
     try std.testing.expectEqualStrings(text, records[1].input.slice());
     try std.testing.expectEqual(hormiga.limits.steps_max, records[1].step_count);
     for (&records[1].steps) |*step| {
@@ -238,7 +238,7 @@ fn uses_index(row: anytype) bool {
     return std.mem.find(u8, row.plan.text, "\"Index Name\": \"hormiga_workflows_due\"") != null;
 }
 
-test "a look for work does not read the workflows that have ended" {
+test "a claim does not read the workflows that have ended" {
     _ = try open_both();
     try first.execute(
         \\INSERT INTO hormiga_workflows (kind, id, version, input, started, due, last_step, ended, result)
@@ -252,8 +252,8 @@ test "a look for work does not read the workflows that have ended" {
     const kinds = [_][]const u8{kind};
     const versions = [_]i64{1};
     const now: trompa.Timestamp = .{ .unix_microseconds = 50 * std.time.us_per_s };
-    try std.testing.expect(try first.ask(looks.ExplainTake, .{ .kinds = &kinds, .versions = &versions, .now = now, .lease_until = now }, uses_index));
-    try std.testing.expect(try first.ask(looks.ExplainNextDue, .{ .kinds = &kinds, .versions = &versions, .now = now }, uses_index));
-    try std.testing.expect(try first.ask(looks.ExplainAbandoned, .{ .due_before = now }, uses_index));
+    try std.testing.expect(try first.ask(test_queries.ExplainClaim, .{ .kinds = &kinds, .versions = &versions, .now = now, .lease_until = now }, uses_index));
+    try std.testing.expect(try first.ask(test_queries.ExplainNextDue, .{ .kinds = &kinds, .versions = &versions, .now = now }, uses_index));
+    try std.testing.expect(try first.ask(test_queries.ExplainAbandoned, .{ .due_before = now }, uses_index));
     try first.open();
 }

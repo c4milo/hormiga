@@ -3,7 +3,7 @@
 const std = @import("std");
 const hormiga = @import("hormiga");
 const crash_test = @import("crash_test.zig");
-const looks = @import("postgres_looks.zig");
+const test_queries = @import("postgres_queries.zig");
 const programs = @import("postgres_program.zig");
 const shop_module = @import("shop.zig");
 const storage_contract = @import("storage_contract.zig");
@@ -37,10 +37,10 @@ const PostgresBacking = struct {
     }
 
     pub fn find(_: *PostgresBacking, kind: []const u8, id: hormiga.Uuid) !Saved {
-        return program.ask(looks.FindSaved, .{ .kind = kind, .id = .{ .bytes = id.bytes } }, saved_from);
+        return program.ask(test_queries.FindSaved, .{ .kind = kind, .id = .{ .bytes = id.bytes } }, saved_from);
     }
 
-    fn saved_from(row: *const looks.FindSaved.Row) Saved {
+    fn saved_from(row: *const test_queries.FindSaved.Row) Saved {
         return .{
             .input = hormiga.storage.Json.from(row.input.text).?,
             .ending = if (!row.is_ended) null else if (row.is_refused) .refused else .done,

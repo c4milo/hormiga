@@ -99,7 +99,7 @@ const Page = struct {
 pub const Exchange = struct {
     store: *const Store,
     /// A call has it.
-    is_taken: bool,
+    is_acquired: bool,
     /// `finished` says that the client gave the memory of the request back.
     state: enum { idle, queued, pending, finished, not_sent, invalid },
     signed: s3.Request,

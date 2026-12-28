@@ -1,4 +1,4 @@
-//! The statements with which the tests look into the server.
+//! The statements with which the tests read the server.
 const std = @import("std");
 const hormiga_postgres = @import("hormiga_postgres");
 const trompa = @import("trompa");
@@ -27,11 +27,11 @@ pub const FindSleeper = trompa.Statement(
     \\SELECT EXISTS (SELECT FROM pg_stat_activity WHERE wait_event = 'PgSleep') AS is_asleep
 , struct {}, struct { is_asleep: bool });
 
-pub const ExplainTake = Explain("$4 the end of the lease");
+pub const ExplainClaim = Explain("$4 the end of the lease");
 pub const ExplainNextDue = Explain("When the next workflow is due");
 pub const ExplainAbandoned = Explain("when it was due before $1");
 
-pub const all = [_]type{ FindSaved, FindSleeper, ExplainTake, ExplainNextDue, ExplainAbandoned };
+pub const all = [_]type{ FindSaved, FindSleeper, ExplainClaim, ExplainNextDue, ExplainAbandoned };
 
 /// The plan of the storage's own statement whose SQL or comment has this text, for the same parameters.
 fn Explain(comptime text: []const u8) type {

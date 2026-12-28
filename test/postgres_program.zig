@@ -5,9 +5,9 @@ const rotor = @import("rotor");
 const settings = @import("settings");
 const trompa = @import("trompa");
 const trompa_rotor = @import("trompa_rotor");
-const looks = @import("postgres_looks.zig");
+const test_queries = @import("postgres_queries.zig");
 
-pub const Client = trompa_rotor.Client(.{ .statements = &(hormiga_postgres.statements ++ looks.all), .connections = 2, .requests = 16 });
+pub const Client = trompa_rotor.Client(.{ .statements = &(hormiga_postgres.statements ++ test_queries.all), .connections = 2, .requests = 16 });
 pub const Queries = hormiga_postgres.Queries(Client);
 pub const Storage = hormiga_postgres.Storage(Client, Queries);
 

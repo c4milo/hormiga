@@ -32,10 +32,10 @@ pub const stuck_ms: u64 = 900_000;
 /// How often one poll lets a workflow go on, so that none of them holds the event loop.
 pub const turns_per_poll_max: usize = 64;
 
-/// How often an idle engine looks for work that another process left or started.
-pub const look_ms: u64 = 1_000;
-/// How often an engine looks for workflows that no process takes.
-pub const abandoned_look_ms: u64 = 60_000;
+/// How often an idle engine polls the storage for due workflows.
+pub const storage_poll_interval_ms: u64 = 1_000;
+/// How often an engine polls the storage for workflows that no process claims.
+pub const abandoned_poll_interval_ms: u64 = 60_000;
 
 /// The bytes of a step's key: the kind, the workflow's ID, the step's name and its ID, with a slash
 /// between two of them. Stripe takes keys of up to 255 bytes.

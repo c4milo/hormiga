@@ -54,7 +54,7 @@ fn any_state(step_count: u1) Memory {
         .last_error = .{},
     };
     if (workflows[0].ending != null) workflows[0].outcome = any_text();
-    // It would take a process 584 million years to get there, with a take in each nanosecond.
+    // It would take a process 584 million years to get there, with a claim in each nanosecond.
     sapo.assume(workflows[0].fence < 0xffff_ffff_ffff_ffff);
     steps[0] = .{ .workflow = 0, .record = .{ .name = storage.StepName.from("s").?, .id = null, .ending = .done, .text = any_text() } };
     return .{ .workflows = &workflows, .workflow_count = 1, .steps = &steps, .step_count = step_count };
@@ -96,7 +96,7 @@ fn check_write(comptime write: Write, step_count: u1) void {
     sapo.cover(!is_lost, "a write is taken");
     sapo.cover(is_lost, "a write is refused");
     sapo.assert(after.fence == before.fence, "a write leaves the fence");
-    if (fence != before.fence) sapo.assert(is_lost, "only the last process that took the workflow writes");
+    if (fence != before.fence) sapo.assert(is_lost, "only the last process that claimed the workflow writes");
     if (is_lost) sapo.assert(is_same(before, after), "a refused write changes nothing");
     sapo.assert(before.step == null or after.step == before.step, "a saved result never changes");
     if (before.ending != null) sapo.assert(is_same(before, after), "nothing changes an ended workflow");
@@ -129,18 +129,18 @@ pub fn proof_end_keeps_what_is_saved() void {
 }
 pub const proof_end_keeps_what_is_saved_options: sapo.Options = write_options;
 
-pub fn proof_a_take_gives_a_higher_fence() void {
+pub fn proof_a_claim_gives_a_higher_fence() void {
     var memory = any_state(sapo.any(u1));
     const before: Seen = .of(&memory);
-    var call = memory.take(.{ .known = &known, .now_ms = sapo.any(u64), .lease_until_ms = sapo.any(u64) }, &record);
-    const taken = (call.wait_poll().? catch unreachable) == .taken;
+    var call = memory.claim(.{ .known = &known, .now_ms = sapo.any(u64), .lease_until_ms = sapo.any(u64) }, &record);
+    const claimed = (call.wait_poll().? catch unreachable) == .claimed;
     const after: Seen = .of(&memory);
-    sapo.cover(taken and before.step != null, "a process takes a workflow with a step");
-    if (!taken) return sapo.assert(is_same(before, after), "a take of nothing changes nothing");
-    sapo.assert(before.ending == null, "no process takes an ended workflow");
+    sapo.cover(claimed and before.step != null, "a process claims a workflow with a step");
+    if (!claimed) return sapo.assert(is_same(before, after), "a claim of nothing changes nothing");
+    sapo.assert(before.ending == null, "no process claims an ended workflow");
     sapo.assert(after.fence == before.fence + 1 and record.fence == after.fence, "the fence is one higher");
-    sapo.assert(after.step == before.step and after.ending == null, "a take leaves what is saved");
+    sapo.assert(after.step == before.step and after.ending == null, "a claim leaves what is saved");
     sapo.assert(record.step_count == memory.step_count, "the process gets each saved step");
     if (before.step) |step| sapo.assert(record.steps[0].text.bytes[0] == step, "the process gets the saved result");
 }
-pub const proof_a_take_gives_a_higher_fence_options: sapo.Options = .{ .unwind = 18 };
+pub const proof_a_claim_gives_a_higher_fence_options: sapo.Options = .{ .unwind = 18 };

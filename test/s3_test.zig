@@ -20,7 +20,7 @@ const kind = storage_contract.kind;
 const unfinished = s3_shop.prefix ++ "unfinished/";
 
 test {
-    _ = @import("s3_look_test.zig");
+    _ = @import("s3_scan_test.zig");
     _ = @import("s3_two_processes_test.zig");
 }
 
@@ -68,7 +68,7 @@ fn ship_with(fault: Fault, number: u32) !u32 {
     _ = try shop.start(&starter, ShipOrder, id(1), shop_module.order);
     try crash_test.run_process(Shop, &shop, null);
     try crash_test.check_shipped(&shop);
-    // The next look finds nothing, and deletes a mark that is left.
+    // The next claim finds nothing, and deletes a mark that is left.
     var idle = try shop.open(Shop.Engine, 1);
     defer idle.deinit(gpa);
     for (0..200) |_| try shop.round(&idle);
@@ -86,7 +86,7 @@ test "a fault of each request does no harm" {
 
 test "one lost answer costs no lease" {
     for ([_]Fault{ .lost_before, .lost_after, .sent_twice, .busy }) |fault| {
-        // The fault hits the write: the third request of a start and of a take, and the second one of a save and of an end.
+        // The fault hits the write: the third request of a start and of a claim, and the second one of a save and of an end.
         var case: Case = undefined;
         try case.init();
         defer case.deinit();
@@ -96,7 +96,7 @@ test "one lost answer costs no lease" {
         client.fault_at = 3;
         try std.testing.expectEqual(.started, try contract.start(kind, 1));
         client.fault_at = client.sent + 3;
-        try std.testing.expectEqual(.taken, try contract.take(10, &record));
+        try std.testing.expectEqual(.claimed, try contract.claim(10, &record));
         try std.testing.expectEqual(1, record.fence);
         client.fault_at = client.sent + 2;
         try std.testing.expectEqual(.saved, try contract.save(record.lease(), null, "One"));
@@ -106,7 +106,7 @@ test "one lost answer costs no lease" {
     }
 }
 
-test "of two processes that take one workflow at once, one gets it" {
+test "of two processes that claim one workflow at once, one gets it" {
     var store: object_store.ObjectStore = .{};
     defer store.deinit();
     var processes: [2]Process = undefined;
@@ -118,14 +118,14 @@ test "of two processes that take one workflow at once, one gets it" {
 
     const records = try gpa.create([2]hormiga.storage.Record);
     defer gpa.destroy(records);
-    const look: hormiga.storage.Look = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = 10, .lease_until_ms = 110 };
-    var takes = [_]@TypeOf(processes[0].storage.take(look, &records[0])){ processes[0].storage.take(look, &records[0]), processes[1].storage.take(look, &records[1]) };
+    const request: hormiga.storage.ClaimRequest = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = 10, .lease_until_ms = 110 };
+    var claims = [_]@TypeOf(processes[0].storage.claim(request, &records[0])){ processes[0].storage.claim(request, &records[0]), processes[1].storage.claim(request, &records[1]) };
     s3_shop.second = &processes[1].client;
     defer s3_shop.second = null;
     // The requests of the two go in step, so both read the object before one writes it.
-    const answers = try storage_contract.race(hormiga.storage.Taken, &takes, s3_shop.settle);
-    try std.testing.expectEqual(.taken, answers[0]);
-    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 110 }, answers[1]);
+    const answers = try storage_contract.race(hormiga.storage.Claimed, &claims, s3_shop.settle);
+    try std.testing.expectEqual(.claimed, answers[0]);
+    try std.testing.expectEqual(hormiga.storage.Claimed{ .none_due = 110 }, answers[1]);
 }
 
 test "a store that refuses, and one that is down, are different errors" {
@@ -135,7 +135,7 @@ test "a store that refuses, and one that is down, are different errors" {
     const contract = case.contract();
     case.store.outage = .{ .status = 403, .body = "<Error><Code>AccessDenied</Code></Error>" };
     try std.testing.expectError(error.StoreRefused, contract.start(kind, 1));
-    try std.testing.expectError(error.StoreRefused, contract.take(10, &record));
+    try std.testing.expectError(error.StoreRefused, contract.claim(10, &record));
     // Without the bucket, a workflow is not absent.
     case.store.outage = .{ .status = 404, .body = "<Error><Code>NoSuchBucket</Code></Error>" };
     try std.testing.expectError(error.StoreRefused, contract.status(.nil));
@@ -156,7 +156,7 @@ test "a call waits while the client is full" {
         try case.process.client.turn();
     }
     case.process.client.is_full = false;
-    try std.testing.expectEqual(.absent, try case.contract().wait(status));
+    try std.testing.expectEqual(.not_found, try case.contract().wait(status));
 }
 
 test "more calls than the storage has memory for wait for their turn" {

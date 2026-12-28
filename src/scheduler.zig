@@ -15,42 +15,42 @@ pub const Scheduler = struct {
     known: []const storage.Known,
     jobs: []const *const Job.Calls,
 
-    take: storage_port.Port(storage_port.Take, storage.Taken),
-    /// The free execution that `take` fills.
+    claim: storage_port.Port(storage_port.ClaimArguments, storage.Claimed),
+    /// The free execution that `claim` fills.
     filled: usize = 0,
     lease_until_ms: u64 = 0,
-    look_at_ms: u64 = 0,
-    /// No start, wake or new due time asked for a look since the last one began.
-    is_continued: bool = false,
-    /// How often an idle engine looks for work.
-    look_ms: u64,
+    storage_poll_at_ms: u64 = 0,
+    /// No start, wake or new due time asked for a poll of the storage since the last claim began.
+    resume_scan: bool = false,
+    /// How often an idle engine polls the storage.
+    storage_poll_interval_ms: u64,
 
     find_abandoned: storage_port.Port(storage_port.FindAbandoned, ?storage.Abandoned),
-    abandoned_look_at_ms: ?u64 = null,
+    abandoned_poll_at_ms: ?u64 = null,
 
-    /// Gives each execution its turn, and returns the time at which it needs the next poll.
+    /// Gives each execution its turn, and returns the time at which the engine needs its next poll.
     pub fn poll(scheduler: *Scheduler, now_ms: u64) u64 {
-        scheduler.poll_take(now_ms);
-        var next_ms = now_ms + scheduler.look_ms;
+        scheduler.poll_claim(now_ms);
+        var next_ms = now_ms + scheduler.storage_poll_interval_ms;
         for (scheduler.executions) |*execution| {
             const goes_on = execution.poll(now_ms);
             next_ms = @min(next_ms, if (goes_on) now_ms else execution.next_ms());
             const due_ms = execution.due_ms orelse continue;
             if (execution.state != .free) continue;
-            scheduler.look_by(due_ms);
+            scheduler.request_storage_poll(due_ms);
             execution.due_ms = null;
         }
         scheduler.poll_abandoned(now_ms);
-        const can_take = !scheduler.shared.stopping and !scheduler.take.is_busy and scheduler.free_execution() != null;
-        if (can_take) next_ms = @min(next_ms, scheduler.look_at_ms);
-        if (!scheduler.shared.stopping and !scheduler.find_abandoned.is_busy) next_ms = @min(next_ms, scheduler.abandoned_look_at_ms.?);
+        const can_claim = !scheduler.shared.stopping and !scheduler.claim.is_busy and scheduler.free_execution() != null;
+        if (can_claim) next_ms = @min(next_ms, scheduler.storage_poll_at_ms);
+        if (!scheduler.shared.stopping and !scheduler.find_abandoned.is_busy) next_ms = @min(next_ms, scheduler.abandoned_poll_at_ms.?);
         return @max(next_ms, now_ms);
     }
 
-    /// Looks for work at this time, or before it. A workflow is due then that the last look did not know of.
-    pub fn look_by(scheduler: *Scheduler, at_ms: u64) void {
-        scheduler.put_off(at_ms);
-        scheduler.is_continued = false;
+    /// Polls the storage at this time or before. A workflow is due then that the last claim did not see.
+    pub fn request_storage_poll(scheduler: *Scheduler, at_ms: u64) void {
+        scheduler.poll_storage_no_later_than(at_ms);
+        scheduler.resume_scan = false;
     }
 
     fn free_execution(scheduler: *const Scheduler) ?usize {
@@ -60,48 +60,48 @@ pub const Scheduler = struct {
         return null;
     }
 
-    /// Takes what is due while there is a free execution.
-    fn poll_take(scheduler: *Scheduler, now_ms: u64) void {
+    /// Claims what is due while there is a free execution.
+    fn poll_claim(scheduler: *Scheduler, now_ms: u64) void {
         // Each turn fills an execution, or ends the loop.
         for (0..scheduler.executions.len) |_| {
-            if (!scheduler.take.is_busy and !scheduler.begin_take(now_ms)) return;
-            const answer = scheduler.take.poll() orelse return;
-            const taken = answer catch |err| {
-                // The next due time is not known now, so a long `look_ms` could make a workflow late.
-                scheduler.put_off(now_ms + @min(scheduler.look_ms, limits.look_ms));
+            if (!scheduler.claim.is_busy and !scheduler.begin_claim(now_ms)) return;
+            const answer = scheduler.claim.poll() orelse return;
+            const claimed = answer catch |err| {
+                // The next due time is not known now, so a long `storage_poll_interval_ms` could make a workflow late.
+                scheduler.poll_storage_no_later_than(now_ms + @min(scheduler.storage_poll_interval_ms, limits.storage_poll_interval_ms));
                 return scheduler.emit_failure(err);
             };
-            switch (taken) {
-                .taken => {
-                    scheduler.put_off(now_ms);
+            switch (claimed) {
+                .claimed => {
+                    scheduler.poll_storage_no_later_than(now_ms);
                     const execution = &scheduler.executions[scheduler.filled];
                     execution.begin(scheduler.job_of(&execution.record), now_ms, scheduler.lease_until_ms);
                 },
-                .nothing => |due_ms| return scheduler.put_off(@min(due_ms orelse std.math.maxInt(u64), now_ms + scheduler.look_ms)),
+                .none_due => |due_ms| return scheduler.poll_storage_no_later_than(@min(due_ms orelse std.math.maxInt(u64), now_ms + scheduler.storage_poll_interval_ms)),
             }
         }
     }
 
-    /// Sets the latest time of the next look, which can go on where the last one ended.
-    fn put_off(scheduler: *Scheduler, at_ms: u64) void {
-        scheduler.look_at_ms = @min(scheduler.look_at_ms, at_ms);
+    /// Sets the latest time of the next poll of the storage, which can go on where the last one ended.
+    fn poll_storage_no_later_than(scheduler: *Scheduler, at_ms: u64) void {
+        scheduler.storage_poll_at_ms = @min(scheduler.storage_poll_at_ms, at_ms);
     }
 
-    fn begin_take(scheduler: *Scheduler, now_ms: u64) bool {
-        // A clock that steps back must not put the look off.
-        scheduler.put_off(now_ms + scheduler.look_ms);
-        if (scheduler.shared.stopping or now_ms < scheduler.look_at_ms) return false;
+    fn begin_claim(scheduler: *Scheduler, now_ms: u64) bool {
+        // A clock that steps back must not delay the poll of the storage.
+        scheduler.poll_storage_no_later_than(now_ms + scheduler.storage_poll_interval_ms);
+        if (scheduler.shared.stopping or now_ms < scheduler.storage_poll_at_ms) return false;
         scheduler.filled = scheduler.free_execution() orelse return false;
         scheduler.lease_until_ms = now_ms + limits.lease_ms;
-        // A workflow that starts from here on can be too late for this look, so it asks for the next one.
-        scheduler.look_at_ms = std.math.maxInt(u64);
-        scheduler.take.begin(.{ .{
+        // A workflow that starts after this can be too late for this claim, so its start asks for another one.
+        scheduler.storage_poll_at_ms = std.math.maxInt(u64);
+        scheduler.claim.begin(.{ .{
             .known = scheduler.known,
             .now_ms = now_ms,
             .lease_until_ms = scheduler.lease_until_ms,
-            .is_continued = scheduler.is_continued,
+            .resume_scan = scheduler.resume_scan,
         }, &scheduler.executions[scheduler.filled].record });
-        scheduler.is_continued = true;
+        scheduler.resume_scan = true;
         return true;
     }
 
@@ -110,7 +110,7 @@ pub const Scheduler = struct {
             if (known.version == record.version and std.mem.eql(u8, known.kind, record.kind.slice())) return calls;
         }
         // A storage that gives another workflow breaks its contract.
-        std.debug.panic("the storage gave a workflow that is not in Look.known", .{});
+        std.debug.panic("the storage gave a workflow that is not in ClaimRequest.known", .{});
     }
 
     fn poll_abandoned(scheduler: *Scheduler, now_ms: u64) void {
@@ -129,14 +129,14 @@ pub const Scheduler = struct {
         });
     }
 
-    /// The first look comes one interval after the first poll, so a process that has just started takes
-    /// what is due before it says that nobody does.
+    /// The first search for abandoned workflows comes one interval after the engine's first poll. So a process that has
+    /// just started claims what is due before it reports it as abandoned.
     fn begin_abandoned(scheduler: *Scheduler, now_ms: u64) bool {
-        const latest_ms = now_ms + limits.abandoned_look_ms;
-        const look_at_ms = @min(scheduler.abandoned_look_at_ms orelse latest_ms, latest_ms);
-        scheduler.abandoned_look_at_ms = look_at_ms;
-        if (scheduler.shared.stopping or now_ms < look_at_ms) return false;
-        scheduler.abandoned_look_at_ms = latest_ms;
+        const latest_ms = now_ms + limits.abandoned_poll_interval_ms;
+        const poll_at_ms = @min(scheduler.abandoned_poll_at_ms orelse latest_ms, latest_ms);
+        scheduler.abandoned_poll_at_ms = poll_at_ms;
+        if (scheduler.shared.stopping or now_ms < poll_at_ms) return false;
+        scheduler.abandoned_poll_at_ms = latest_ms;
         scheduler.find_abandoned.begin(.{now_ms -| limits.stuck_ms});
         return true;
     }
@@ -146,7 +146,7 @@ pub const Scheduler = struct {
     }
 
     pub fn is_idle(scheduler: *const Scheduler) bool {
-        if (scheduler.take.is_busy or scheduler.find_abandoned.is_busy) return false;
+        if (scheduler.claim.is_busy or scheduler.find_abandoned.is_busy) return false;
         for (scheduler.executions) |*execution| {
             if (execution.state != .free) return false;
         }

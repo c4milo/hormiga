@@ -77,7 +77,14 @@ const markdown = rules.markdown.Rule(.{
 });
 
 /// A name uses the term that programmers already know. The rule holds the made-up words to refuse.
-const standard_terms = rules.standard_terms.Rule(.{ .scope = .{ .extensions = &.{".zig"} } });
+const standard_terms = rules.standard_terms.Rule(.{
+    .scope = .{ .extensions = &.{".zig"} },
+    .terms = &(rules.standard_terms.common_terms ++ [_]rules.standard_terms.Term{
+        .{ .word = "look", .instead = "poll, scan or claim" },
+        .{ .word = "looks", .instead = "polls, scans or claims" },
+        .{ .word = "taken", .instead = "claimed or acquired" },
+    }),
+});
 
 pub fn main(init: std.process.Init) !void {
     return lint.Linter(.{ heap, io, determinism, unbounded_loop, file_length, markdown, standard_terms }).main(init);

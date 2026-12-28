@@ -7,8 +7,8 @@
 //!
 //! What must hold:
 //!   start          A second start with the same kind and ID changes nothing.
-//!   take           One process gets the workflow, with a fence that is one more than the last. It gives
-//!                  only a kind and a version that are in `Look.known`, and no more than
+//!   claim          One process gets the workflow, with a fence that is one more than the last. It gives
+//!                  only a kind and a version that are in `ClaimRequest.known`, and no more than
 //!                  `limits.steps_max` steps.
 //!   save_step      The first save of a step wins, and an old fence is refused. A save sets `waits` and
 //!                  `attempts` to zero, clears `last_error`, and sets `last_step_ms`.
@@ -16,8 +16,8 @@
 //!   renew_lease    An old fence is refused.
 //!   end            Once, and an old fence is refused.
 //!   find_abandoned Gives the workflow that has been due for the longest time. Changes nothing.
-//!   find_status    Gives what `end` saved, or says that the workflow is unfinished or absent. Changes nothing.
-//! A fence never goes back. An ended workflow is never taken, and refuses each later write.
+//!   find_status    Gives what `end` saved, or says that the workflow is running or was not found. Changes nothing.
+//! A fence never goes back. An ended workflow is never claimed, and refuses each later write.
 const std = @import("std");
 const stdx = @import("stdx");
 const limits = @import("limits.zig");
@@ -84,22 +84,22 @@ pub const New = struct {
 
 pub const Started = enum { started, exists };
 
-pub const Look = struct {
+pub const ClaimRequest = struct {
     known: []const Known,
     now_ms: u64,
-    /// The end of the lease of what is taken.
+    /// The end of the lease of what is claimed.
     lease_until_ms: u64,
-    /// The engine knows of no workflow that became due since the last look began, so a storage that needs several looks to
-    /// see each workflow can go on where that look ended. If this is false, it must see each workflow again before it gives
-    /// a later due time. A storage that sees each workflow in one look can ignore it.
-    is_continued: bool = false,
+    /// The engine knows of no workflow that became due since the last claim began, so a storage that needs several claims
+    /// to see each workflow can go on where that one ended. If this is false, it must see each workflow again before it gives
+    /// a later due time. A storage that sees each workflow in one claim can ignore it.
+    resume_scan: bool = false,
 };
 
-pub const Taken = union(enum) {
-    taken,
+pub const Claimed = union(enum) {
+    claimed,
     /// No due workflow was found. The time is the earliest one at which a known workflow will be due, if there is
-    /// one. A storage that has not seen each workflow yet gives `Look.now_ms`, and the engine looks again at once.
-    nothing: ?u64,
+    /// one. A storage that has not seen each workflow yet gives `ClaimRequest.now_ms`, and the engine claims again at once.
+    none_due: ?u64,
 };
 
 /// Who writes. A storage refuses the write when the workflow has another fence.
@@ -114,7 +114,7 @@ pub const Step = struct {
     now_ms: u64,
 };
 
-/// `lost` says that another process took the workflow, or that it has ended.
+/// `lost` says that another process claimed the workflow, or that it has ended.
 pub const Saved = enum { saved, exists, lost };
 pub const Held = enum { held, lost };
 
@@ -130,19 +130,20 @@ pub const End = struct { ending: Ending, text: []const u8, now_ms: u64 };
 
 pub const Abandoned = struct { kind: Kind, id: Uuid, version: u32, due_ms: u64 };
 
-pub const Find = struct { kind: []const u8, id: Uuid, now_ms: u64 };
+pub const StatusRequest = struct { kind: []const u8, id: Uuid, now_ms: u64 };
 
 /// How a workflow ended, as `end` saved it.
 pub const Outcome = struct { ending: Ending, text: Json };
 
 pub const Status = union(enum) {
     /// No workflow has this kind and ID.
-    absent,
-    unfinished,
+    not_found,
+    /// It has not ended. It can wait for a new try, or for a process to claim it.
+    running,
     ended: Outcome,
 };
 
-/// A finished step, as `take` gives it.
+/// A finished step, as `claim` gives it.
 pub const StepRecord = struct {
     name: StepName,
     id: ?Uuid,
@@ -150,7 +151,7 @@ pub const StepRecord = struct {
     text: Json,
 };
 
-/// A workflow that a process holds. `take` fills it.
+/// A workflow that a process holds. `claim` fills it.
 pub const Record = struct {
     kind: Kind,
     id: Uuid,
@@ -182,7 +183,7 @@ pub fn check(comptime Storage: type) void {
     if (!@hasDecl(Storage, "Error")) @compileError(@typeName(Storage) ++ " has no `Error`, the errors of its calls");
     const calls = .{
         .{ "start", Started },
-        .{ "take", Taken },
+        .{ "claim", Claimed },
         .{ "save_step", Saved },
         .{ "retry", Held },
         .{ "renew_lease", Held },

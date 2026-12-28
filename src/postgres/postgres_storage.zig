@@ -5,7 +5,7 @@ const trompa_rotor = @import("trompa_rotor");
 const limits = @import("limits.zig");
 const rows = @import("rows.zig");
 const statements = @import("statements.zig");
-const take_query = @import("take_query.zig");
+const claim_query = @import("claim_query.zig");
 
 const storage = hormiga.storage;
 
@@ -26,13 +26,13 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
         /// The most workflows of one engine.
         pub const known_max = limits.known_max;
 
-        const Take = take_query.Take(Client, ClientQueries);
+        const Claim = claim_query.Claim(Client, ClientQueries);
         const Start = OrElse(One(statements.StartWorkflow, storage.Started, started), .exists);
         const Retry = OrElse(One(statements.RetryWorkflow, storage.Held, held), .lost);
         const RenewLease = OrElse(One(statements.RenewLease, storage.Held, held), .lost);
         const End = OrElse(One(statements.EndWorkflow, storage.Held, held), .lost);
         const SaveStep = OrElse(One(statements.SaveStep, storage.Saved, saved), .lost);
-        const FindStatus = OrElse(One(statements.FindStatus, storage.Status, status_of), .absent);
+        const FindStatus = OrElse(One(statements.FindStatus, storage.Status, status_of), .not_found);
         const FindAbandoned = One(statements.FindAbandonedWorkflow, storage.Abandoned, abandoned);
 
         pub fn start(self: *Self, new: storage.New) Start {
@@ -45,8 +45,8 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
             }, self.request()) };
         }
 
-        pub fn take(self: *Self, look: storage.Look, record: *storage.Record) Take {
-            return .{ .client = self.client, .request = self.request(), .look = look, .record = record };
+        pub fn claim(self: *Self, claim_request: storage.ClaimRequest, record: *storage.Record) Claim {
+            return .{ .client = self.client, .options = self.request(), .request = claim_request, .record = record };
         }
 
         pub fn save_step(self: *Self, lease: storage.Lease, step: storage.Step) SaveStep {
@@ -100,7 +100,7 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
             return .init(self.client, .{ .due_before = rows.timestamp(due_before_ms) }, self.request());
         }
 
-        pub fn find_status(self: *Self, wanted: storage.Find) FindStatus {
+        pub fn find_status(self: *Self, wanted: storage.StatusRequest) FindStatus {
             return .{ .query = .init(self.client, .{ .kind = wanted.kind, .id = rows.uuid_of(wanted.id) }, self.request()) };
         }
 
@@ -135,7 +135,7 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
 }
 
 /// A query whose lack of a row is an answer too.
-fn OrElse(comptime Query: type, comptime absent: anytype) type {
+fn OrElse(comptime Query: type, comptime default: anytype) type {
     const Found = @typeInfo(Query.WaitResult).error_union;
     const Answer = @typeInfo(Found.payload).optional.child;
     return struct {
@@ -145,7 +145,7 @@ fn OrElse(comptime Query: type, comptime absent: anytype) type {
 
         pub fn wait_poll(self: *@This()) ?WaitResult {
             const found = self.query.wait_poll() orelse return null;
-            return (found catch |err| return err) orelse absent;
+            return (found catch |err| return err) orelse default;
         }
 
         pub fn wait_stop(self: *@This()) void {

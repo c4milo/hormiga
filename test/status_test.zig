@@ -18,15 +18,15 @@ test "a program reads the result of a workflow that has ended" {
     defer shop.deinit();
     var engine = try shop.open(Engine, 1);
     defer engine.deinit(gpa);
-    try std.testing.expectEqual(.absent, try shop.status(&engine, ShipOrder, id(1), &strings));
+    try std.testing.expectEqual(.not_found, try shop.status(&engine, ShipOrder, id(1), &strings));
     _ = try shop.start(&engine, ShipOrder, id(1), shop_module.order);
-    try std.testing.expectEqual(.unfinished, try shop.status(&engine, ShipOrder, id(1), &strings));
+    try std.testing.expectEqual(.running, try shop.status(&engine, ShipOrder, id(1), &strings));
     try shop.round_until(&engine, .done, 1);
     const status = try shop.status(&engine, ShipOrder, id(1), &strings);
     try std.testing.expectEqual(2, status.done.parcels);
     try std.testing.expectEqual(shop.world.amount_of("/charge").?, status.done.price);
     // The same ID in another kind is another workflow.
-    try std.testing.expectEqual(.absent, try shop.status(&engine, Count, id(1), &strings));
+    try std.testing.expectEqual(.not_found, try shop.status(&engine, Count, id(1), &strings));
 }
 
 test "a program reads the final error of a workflow, and a workflow with no result" {

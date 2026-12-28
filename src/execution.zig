@@ -81,7 +81,7 @@ pub const Execution = struct {
         execution.is_lost = false;
         execution.stuck_at_ms = if (record.attempts >= limits.stuck_attempts) now_ms else record.last_step_ms + limits.stuck_ms;
         execution.due_ms = null;
-        execution.emit(.{ .name = .taken, .attempts = record.attempts });
+        execution.emit(.{ .name = .claimed, .attempts = record.attempts });
 
         execution.job.calls = calls;
         execution.state = .runs;

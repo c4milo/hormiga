@@ -105,10 +105,10 @@ test "a process that wakes up after the end of its lease does not go on" {
     defer case.deinit();
     const world = &case.shop.world;
     world.answer = .hangs;
-    try case.shop.round_until(&case.engine, .taken, 1);
+    try case.shop.round_until(&case.engine, .claimed, 1);
     world.now_ms += limits.lease_ms;
     try case.shop.round(&case.engine);
-    // Nobody else took the workflow, and the storage would still take a write. Another process could have.
+    // Nobody else claimed the workflow, and the storage would still take a write. Another process could have.
     try std.testing.expectEqual(1, world.events.get(.lost));
     world.answer = .works;
     try case.shop.round_until(&case.engine, .done, 1);
@@ -119,7 +119,7 @@ test "a step that the storage already has keeps its first result" {
     var case: Case = undefined;
     try case.init(shop_module.ShipOrder, shop_module.order);
     defer case.deinit();
-    try case.shop.round_until(&case.engine, .taken, 1);
+    try case.shop.round_until(&case.engine, .claimed, 1);
     const lease: hormiga.storage.Lease = .{ .kind = shop_module.ShipOrder.kind, .id = id(1), .fence = 1 };
     var save = case.shop.backing.inner.save_step(lease, .{ .name = "price", .id = null, .ending = .done, .text = "7", .now_ms = 0 });
     try std.testing.expectEqual(.saved, try save.wait_poll().?);
@@ -135,8 +135,8 @@ test "a storage that is down is not asked in a tight loop" {
     while (world.effect_count == 0) try case.shop.round(&case.engine);
     world.fuse = .{ .left = 0, .only_fails = true, .stays_burnt = true };
     case.shop.jump_ms_max = 20;
-    // Less than one interval between two looks for work.
-    for (0..limits.look_ms / 20 - 1) |_| try case.shop.round(&case.engine);
+    // Less than one interval between two polls of the storage.
+    for (0..limits.storage_poll_interval_ms / 20 - 1) |_| try case.shop.round(&case.engine);
     try std.testing.expect(world.events.get(.storage_failed) <= 2);
     world.fuse = .{};
     case.shop.jump_ms_max = 1_000;
@@ -163,7 +163,7 @@ test "a program that stops hands its workflow over at once" {
     try case.shop.round_until(&next, .done, 1);
 }
 
-test "a program that stops while the storage looks for work keeps none of it" {
+test "a program that stops during a claim keeps no workflow" {
     var case: Case = undefined;
     try case.init(shop_module.Count, .{ .steps = 2 });
     defer case.deinit();
@@ -208,7 +208,7 @@ test "each workflow keeps the version that it started with" {
     try std.testing.expectEqual(6, case.shop.backing.inner.step_count);
 }
 
-test "a version that no process has is reported, and is never taken" {
+test "a version that no process has is reported, and is never claimed" {
     var case: Case = undefined;
     try case.init(shop_module.ShipOrder2, shop_module.order);
     defer case.deinit();

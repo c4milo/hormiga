@@ -261,8 +261,8 @@ The memory storage loses its workflows when the program ends, so use it for test
 // The strings of the result lie in here.
 var strings: [hormiga.limits.json_bytes_max]u8 = undefined;
 switch (try await(engine.status(ShipOrder, order_id, now_ms, &strings))) {
-    .absent => {}, // Nobody started it.
-    .unfinished => {},
+    .not_found => {}, // Nobody started it.
+    .running => {}, // It has not ended.
     .done => |receipt| show(receipt),
     .refused => |err| explain(err), // One of the errors that you listed.
 }
@@ -276,18 +276,18 @@ If another version of the workflow saved a result of another type, `status` give
 
 | Event | What it tells you |
 | --- | --- |
-| `taken`, `step_done`, `step_refused`, `done`, `refused` | Normal progress. `refused` means that the workflow ended with a final error |
+| `claimed`, `step_done`, `step_refused`, `done`, `refused` | Normal progress. `refused` means that the workflow ended with a final error |
 | `waits` | A try gave no answer. The event has the error, the number of tries and the next wait |
 | `stuck` | Too many tries, or too much time, without a finished step |
-| `abandoned` | No running program takes the workflow. Often its kind or version is no longer registered |
-| `lost` | Another process took the workflow, because this one renewed its lease too late |
+| `abandoned` | No running program claims the workflow. Often its kind or version is no longer registered |
+| `lost` | This process lost its lease, because it renewed it too late. Another process can claim the workflow |
 | `storage_failed` | A storage call failed. Hormiga tries again by itself |
 
 [event.zig](src/event.zig) lists every field.
 
 ### Stop it
 
-Call `engine.stop()`, then poll until `engine.is_idle()`. Other processes can then take the workflows at once.
+Call `engine.stop()`, then poll until `engine.is_idle()`. Other processes can then claim the workflows at once.
 If your program ends without this, they wait until the lease ends.
 
 ### Keep the clocks close
@@ -405,12 +405,13 @@ trusts. [s3_program.zig](test/s3_program.zig) shows how the tests make the react
 
 The bucket must be there. The access key needs `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the objects, and
 `s3:ListBucket` on the bucket. The seed must be random, and different in each process and at each start: two processes
-with one seed could both take a workflow. Use TLS, because the signature of a request does not cover the content of a
+with one seed could both claim a workflow. Use TLS, because the signature of a request does not cover the content of a
 write. S3 refuses a request whose time is 15 minutes off.
 
 The engine reads the unfinished workflows one after the other, so keep to a few hundred of them. You pay for each
-request. An idle engine lists the unfinished workflows at each look, once a second by default. A longer `look_ms` in the
-options of the engine sends fewer requests, but a workflow that another process started then waits longer.
+request. An idle engine polls the storage once a second by default, and each poll lists the unfinished workflows. A
+longer `storage_poll_interval_ms` in the options of the engine sends fewer requests, but a workflow that another process
+started then waits longer.
 
 [docs/s3.md](docs/s3.md) has the objects, the costs, lifecycle rules, the errors and what another store must do. No test
 has used Amazon's own S3 yet, only a simulated store and MinIO.
@@ -428,7 +429,7 @@ No measurement supports these numbers yet. They are in [limits.zig](src/limits.z
 | Steps in one workflow | 64 |
 | One input or one result | 4 KiB of JSON |
 | One query to PostgreSQL | 5 seconds, with the wait for a connection. `Storage.timeout` changes it |
-| Look for work | Each second. `look_ms` in the options of the engine changes it |
+| Poll of the storage by an idle engine | Every second. `storage_poll_interval_ms` in the options of the engine changes it |
 | Calls to S3 at once | 8, each with about 640 KiB. One more waits. `calls_max` changes it, to 3 or more |
 | Memory | About 540 KiB for each workflow that runs at the same time, 16 of them by default |
 
@@ -437,7 +438,7 @@ No measurement supports these numbers yet. They are in [limits.zig](src/limits.z
 A storage is a Zig type with eight calls. [storage.zig](src/storage.zig) states what each one must do, and the
 build names a call that is missing. The [storage in memory](src/memory/memory.zig) is the shortest example.
 
-Each time a process takes a workflow, the storage gives it a number, one higher than the last. This number is the
+Each time a process claims a workflow, the storage gives it a number, one higher than the last. This number is the
 *fence*. The storage refuses each write with an older fence, so a process that slept past its lease cannot
 overwrite the work of the next one.
 
@@ -454,7 +455,7 @@ overwrite the work of the next one.
 After each crash and each failure, the saved result must match what the outside services did.
 
 `test/postgres.sh` repeats the crashes, the failed calls, the late process and the two processes with a PostgreSQL
-server. It also stops one process in the middle of a write while another one looks for work, ends a connection, and
+server. It also stops one process in the middle of a write while another one claims a workflow, ends a connection, and
 renames a table.
 
 The storage in S3 passes the same crash tests with a simulated store. The store loses, delays and repeats each request in

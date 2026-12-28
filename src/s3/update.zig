@@ -58,7 +58,7 @@ pub const Update = struct {
                 .absent, .conflict, .unavailable, .malformed => update.try_again(exchange),
                 .refused => error.StoreRefused,
             },
-            // The workflow has ended, whatever the store says. The next look deletes a mark that is still there.
+            // The workflow has ended, whatever the store says. The next claim deletes a mark that is still there.
             .delete_mark => .saved,
         };
     }

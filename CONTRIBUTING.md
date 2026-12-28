@@ -67,7 +67,7 @@ zig build prove -Dsapo
 | Path | Holds |
 | --- | --- |
 | [src/engine.zig](src/engine.zig) | What a program makes: a storage, its workflows and the scheduler together |
-| [src/scheduler.zig](src/scheduler.zig) | The look for work, and the turn of each workflow |
+| [src/scheduler.zig](src/scheduler.zig) | The claim of due workflows, and the turn of each one |
 | [src/execution.zig](src/execution.zig) | One workflow in this process: its lease, its writes and its waits |
 | [src/run.zig](src/run.zig), [src/step.zig](src/step.zig) and [src/progress.zig](src/progress.zig) | The steps of a run |
 | [src/key.zig](src/key.zig) and [src/retry.zig](src/retry.zig) | The key of a step, and the wait before a new try |
