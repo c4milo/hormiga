@@ -14,7 +14,7 @@ const storage = hormiga.storage;
 pub const Start = struct {
     pub const Answer = storage.Started;
 
-    new: storage.New,
+    new: storage.StartRequest,
     name: keys.Name,
     write_id: hormiga.Uuid,
     tries: u32 = 0,
@@ -69,8 +69,8 @@ pub const Start = struct {
             .version = new.version,
             .fence = 0,
             .due_ms = new.now_ms,
-            .waits = 0,
-            .attempts = 0,
+            .retries = 0,
+            .failed_attempts = 0,
             .last_step_ms = new.now_ms,
             .last_error = "",
             .ending = null,

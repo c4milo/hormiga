@@ -119,8 +119,8 @@ test "a storage call that fails at each point does no harm" {
     try crash_test.check_failures(Shop);
 }
 
-test "a refusal takes the same way after a crash at each point" {
-    try crash_test.check_crash_after_refusal(Shop);
+test "a workflow ends with the same terminal error after a crash at each point" {
+    try crash_test.check_crash_after_terminal_error(Shop);
 }
 
 test "of two processes that start or claim one workflow at once, one does it" {
@@ -132,18 +132,18 @@ test "of two processes that start or claim one workflow at once, one does it" {
     const first, const second = .{ &two.storages[0], &two.storages[1] };
     for (0..50) |round| {
         errdefer std.debug.print("round {d}\n", .{round});
-        const new: hormiga.storage.New = .{ .kind = kind, .id = id(@intCast(round)), .version = 1, .input = "{}", .now_ms = two.epoch_ms };
+        const new: hormiga.storage.StartRequest = .{ .kind = kind, .id = id(@intCast(round)), .version = 1, .input = "{}", .now_ms = two.epoch_ms };
         var starts = [_]@TypeOf(first.start(new)){ first.start(new), second.start(new) };
         const started = try storage_contract.race(hormiga.storage.Started, &starts, settle);
         try std.testing.expect((started[0] == .started) != (started[1] == .started));
 
-        const request: hormiga.storage.ClaimRequest = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
+        const request: hormiga.storage.ClaimRequest = .{ .registered_workflows = &.{.{ .kind = kind, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
         var claims = [_]@TypeOf(first.claim(request, &records[0])){ first.claim(request, &records[0]), second.claim(request, &records[1]) };
         const claimed = try storage_contract.race(hormiga.storage.Claimed, &claims, settle);
         try std.testing.expect((claimed[0] == .claimed) != (claimed[1] == .claimed));
         const winner: usize = if (claimed[0] == .claimed) 0 else 1;
         try std.testing.expectEqual(1, records[winner].fence);
-        const ended = try two.contract().wait(two.storages[winner].end(records[winner].lease(), .{ .ending = .done, .text = "null", .now_ms = two.epoch_ms }));
+        const ended = try two.contract().wait(two.storages[winner].end(records[winner].lease(), .{ .ending = .completed, .text = "null", .now_ms = two.epoch_ms }));
         try std.testing.expectEqual(.held, ended);
     }
 }
@@ -178,13 +178,13 @@ test "a kind may have odd characters, and a workflow may reach each limit" {
     // Each quote takes two bytes in the object.
     @memset(long, '"');
     try std.testing.expectEqual(.started, try two.start(odd, .nil, long));
-    const request: hormiga.storage.ClaimRequest = .{ .known = &.{.{ .kind = odd, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
+    const request: hormiga.storage.ClaimRequest = .{ .registered_workflows = &.{.{ .kind = odd, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
     try std.testing.expectEqual(.claimed, try contract.wait(storage.claim(request, &record)));
     for (0..hormiga.limits.steps_max) |index| {
-        const step: hormiga.storage.Step = .{ .name = odd, .id = id(@intCast(index)), .ending = .done, .text = long, .now_ms = two.epoch_ms };
+        const step: hormiga.storage.Step = .{ .name = odd, .id = id(@intCast(index)), .ending = .completed, .text = long, .now_ms = two.epoch_ms };
         try std.testing.expectEqual(.saved, try contract.wait(storage.save_step(record.lease(), step)));
     }
-    const later: hormiga.storage.ClaimRequest = .{ .known = request.known, .now_ms = request.lease_until_ms, .lease_until_ms = request.lease_until_ms + 100 };
+    const later: hormiga.storage.ClaimRequest = .{ .registered_workflows = request.registered_workflows, .now_ms = request.lease_until_ms, .lease_until_ms = request.lease_until_ms + 100 };
     try std.testing.expectEqual(.claimed, try contract.wait(storage.claim(later, &record)));
     try std.testing.expectEqual(hormiga.limits.steps_max, record.step_count);
     try std.testing.expectEqualStrings(long, record.input.slice());

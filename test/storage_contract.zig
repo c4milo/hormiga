@@ -12,7 +12,7 @@ const id_other = hormiga.Uuid.parse("0195d2c8-7a10-7c3e-9b1f-3f6a52d0c001") catc
 const polls_max = 2_000;
 /// The claims of one scan are far fewer.
 const claims_max = 100;
-const known = [_]storage.Known{.{ .kind = kind, .version = 1 }};
+const registered = [_]storage.RegisteredWorkflow{.{ .kind = kind, .version = 1 }};
 
 pub fn Contract(comptime Storage: type) type {
     return struct {
@@ -48,19 +48,19 @@ pub fn Contract(comptime Storage: type) type {
         /// One claim, which may not have seen each workflow.
         pub fn claim_once(self: Self, now_ms: u64, record: *storage.Record, resume_scan: bool) !storage.Claimed {
             const at_ms = self.epoch_ms + now_ms;
-            const claimed = try self.wait(self.storage.claim(.{ .known = &known, .now_ms = at_ms, .lease_until_ms = at_ms + 100, .resume_scan = resume_scan }, record));
+            const claimed = try self.wait(self.storage.claim(.{ .registered_workflows = &registered, .now_ms = at_ms, .lease_until_ms = at_ms + 100, .resume_scan = resume_scan }, record));
             return since(claimed, self.epoch_ms);
         }
 
         pub fn save(self: Self, lease: storage.Lease, id: ?hormiga.Uuid, text: []const u8) !storage.Saved {
-            return self.wait(self.storage.save_step(lease, .{ .name = "charge", .id = id, .ending = .refused, .text = text, .now_ms = self.epoch_ms + 20 }));
+            return self.wait(self.storage.save_step(lease, .{ .name = "charge", .id = id, .ending = .failed, .text = text, .now_ms = self.epoch_ms + 20 }));
         }
 
-        fn retry(self: Self, lease: storage.Lease, due_ms: u64) !storage.Held {
-            return self.wait(self.storage.retry(lease, .{ .due_ms = self.epoch_ms + due_ms, .waits = 3, .attempts = 2, .last_error = "NoAnswer" }));
+        fn retry(self: Self, lease: storage.Lease, due_ms: u64) !storage.LeaseStatus {
+            return self.wait(self.storage.retry(lease, .{ .due_ms = self.epoch_ms + due_ms, .retries = 3, .failed_attempts = 2, .last_error = "NoAnswer" }));
         }
 
-        fn renew(self: Self, lease: storage.Lease, until_ms: u64) !storage.Held {
+        fn renew(self: Self, lease: storage.Lease, until_ms: u64) !storage.LeaseStatus {
             return self.wait(self.storage.renew_lease(lease, self.epoch_ms + until_ms));
         }
 
@@ -72,8 +72,8 @@ pub fn Contract(comptime Storage: type) type {
             return self.wait(self.storage.find_status(.{ .kind = kind, .id = id, .now_ms = self.epoch_ms + 40 }));
         }
 
-        pub fn end(self: Self, lease: storage.Lease) !storage.Held {
-            return self.wait(self.storage.end(lease, .{ .ending = .done, .text = "null", .now_ms = self.epoch_ms + 30 }));
+        pub fn end(self: Self, lease: storage.Lease) !storage.LeaseStatus {
+            return self.wait(self.storage.end(lease, .{ .ending = .completed, .text = "null", .now_ms = self.epoch_ms + 30 }));
         }
     };
 }
@@ -128,8 +128,8 @@ fn check_old_fence(comptime Storage: type, contract: Contract(Storage), old: sto
 fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *storage.Record, next: *storage.Record) !void {
     try std.testing.expectEqual(.held, try contract.retry(held.lease(), 200));
     try std.testing.expectEqual(.claimed, try contract.claim(200, held));
-    try std.testing.expectEqual(3, held.waits);
-    try std.testing.expectEqual(2, held.attempts);
+    try std.testing.expectEqual(3, held.retries);
+    try std.testing.expectEqual(2, held.failed_attempts);
     try std.testing.expectEqualStrings("NoAnswer", held.last_error.slice());
 
     try std.testing.expectEqual(.saved, try contract.save(held.lease(), null, "Two"));
@@ -145,7 +145,7 @@ fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *s
     try std.testing.expectEqual(.held, try contract.end(lease));
     try std.testing.expectEqual(.lost, try contract.end(lease));
     const status = try contract.status(.nil);
-    try std.testing.expectEqual(.done, status.ended.ending);
+    try std.testing.expectEqual(.completed, status.ended.ending);
     try std.testing.expectEqualStrings("null", status.ended.text.slice());
     try std.testing.expectEqual(.not_found, try contract.status(id_other));
     try std.testing.expectEqual(storage.Claimed{ .none_due = null }, try contract.claim(9_999, held));
@@ -156,14 +156,14 @@ fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *s
 
 /// A save clears the counts, and the steps come back as they were saved first.
 fn check_steps(record: *const storage.Record, epoch_ms: u64) !void {
-    try std.testing.expectEqual(0, record.waits);
-    try std.testing.expectEqual(0, record.attempts);
+    try std.testing.expectEqual(0, record.retries);
+    try std.testing.expectEqual(0, record.failed_attempts);
     try std.testing.expectEqualStrings("", record.last_error.slice());
     try std.testing.expectEqual(epoch_ms + 20, record.last_step_ms);
     try std.testing.expectEqual(2, record.step_count);
     for (record.steps[0..2]) |*step| {
         try std.testing.expectEqualStrings("charge", step.name.slice());
-        try std.testing.expectEqual(.refused, step.ending);
+        try std.testing.expectEqual(.failed, step.ending);
         try std.testing.expectEqualStrings(if (step.id == null) "Two" else "Four", step.text.slice());
     }
 }

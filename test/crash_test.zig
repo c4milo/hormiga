@@ -38,7 +38,7 @@ pub fn check_shipped(shop: anytype) !void {
     var buffer: [64]u8 = undefined;
     const receipt = try std.fmt.bufPrint(&buffer, "{{\"price\":{d},\"parcels\":2}}", .{price});
     const workflow = try shop.saved(ShipOrder, shop_module.id(1));
-    try std.testing.expectEqual(.done, workflow.ending.?);
+    try std.testing.expectEqual(.completed, workflow.ending.?);
     try std.testing.expectEqualStrings(receipt, workflow.outcome.slice());
     try std.testing.expectEqual(price, world.amount_of("/charge").?);
     try std.testing.expectEqual(null, world.amount_of("/release"));
@@ -49,7 +49,7 @@ pub fn check_shipped(shop: anytype) !void {
 fn check_declined(shop: anytype) !void {
     const world = &shop.world;
     const workflow = try shop.saved(ShipOrder, shop_module.id(1));
-    try std.testing.expectEqual(.refused, workflow.ending.?);
+    try std.testing.expectEqual(.failed, workflow.ending.?);
     try std.testing.expectEqualStrings("CardDeclined", workflow.outcome.slice());
     try std.testing.expectEqual(world.amount_of("/reserve").?, world.amount_of("/release").?);
     try std.testing.expectEqual(null, world.amount_of("/charge"));
@@ -94,7 +94,7 @@ pub fn check_two_crashes(comptime Shop: type) !void {
     try std.testing.expect(ended > points * points / 4);
 }
 
-pub fn check_crash_after_refusal(comptime Shop: type) !void {
+pub fn check_crash_after_terminal_error(comptime Shop: type) !void {
     for (0..40) |first| {
         var shop: Shop = undefined;
         try shop.init();
@@ -103,8 +103,8 @@ pub fn check_crash_after_refusal(comptime Shop: type) !void {
         shop.world.declined = "/charge";
         try start_order(&shop);
         try run_process(Shop, &shop, @intCast(first));
-        // After the refusal the bank would take the card. The workflow must not ask again.
-        if ((try shop.saved(ShipOrder, shop_module.id(1))).has_refusal) shop.world.declined = null;
+        // Once the terminal error is saved, the bank would accept the card. The workflow must not ask again.
+        if ((try shop.saved(ShipOrder, shop_module.id(1))).has_failed_step) shop.world.declined = null;
         if (!try is_ended(&shop)) try run_process(Shop, &shop, null);
         try check_declined(&shop);
     }

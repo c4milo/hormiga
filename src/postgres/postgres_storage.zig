@@ -24,18 +24,18 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
 
         pub const Error = ClientQueries.Error;
         /// The most workflows of one engine.
-        pub const known_max = limits.known_max;
+        pub const registered_workflows_max = limits.registered_workflows_max;
 
         const Claim = claim_query.Claim(Client, ClientQueries);
         const Start = OrElse(One(statements.StartWorkflow, storage.Started, started), .exists);
-        const Retry = OrElse(One(statements.RetryWorkflow, storage.Held, held), .lost);
-        const RenewLease = OrElse(One(statements.RenewLease, storage.Held, held), .lost);
-        const End = OrElse(One(statements.EndWorkflow, storage.Held, held), .lost);
+        const Retry = OrElse(One(statements.RetryWorkflow, storage.LeaseStatus, held), .lost);
+        const RenewLease = OrElse(One(statements.RenewLease, storage.LeaseStatus, held), .lost);
+        const End = OrElse(One(statements.EndWorkflow, storage.LeaseStatus, held), .lost);
         const SaveStep = OrElse(One(statements.SaveStep, storage.Saved, saved), .lost);
         const FindStatus = OrElse(One(statements.FindStatus, storage.Status, status_of), .not_found);
         const FindAbandoned = One(statements.FindAbandonedWorkflow, storage.Abandoned, abandoned);
 
-        pub fn start(self: *Self, new: storage.New) Start {
+        pub fn start(self: *Self, new: storage.StartRequest) Start {
             return .{ .query = .init(self.client, .{
                 .kind = new.kind,
                 .id = rows.uuid_of(new.id),
@@ -59,7 +59,7 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
                 .step_id = if (step.id) |id| rows.uuid_of(id) else null,
                 .now = rows.timestamp(step.now_ms),
                 .result = outcome.result,
-                .refusal = outcome.refusal,
+                .error_name = outcome.error_name,
             }, self.request()) };
         }
 
@@ -69,8 +69,8 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
                 .id = rows.uuid_of(lease.id),
                 .fence = rows.fence_of(lease.fence),
                 .due = rows.timestamp(next_try.due_ms),
-                .waits = next_try.waits,
-                .attempts = next_try.attempts,
+                .retries = next_try.retries,
+                .failed_attempts = next_try.failed_attempts,
                 .last_error = next_try.last_error,
             }, self.request()) };
         }
@@ -92,7 +92,7 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
                 .fence = rows.fence_of(lease.fence),
                 .now = rows.timestamp(ended.now_ms),
                 .result = outcome.result,
-                .refusal = outcome.refusal,
+                .error_name = outcome.error_name,
             }, self.request()) };
         }
 
@@ -116,7 +116,7 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
             return .started;
         }
 
-        fn held(_: *const statements.Touched) Error!storage.Held {
+        fn held(_: *const statements.Touched) Error!storage.LeaseStatus {
             return .held;
         }
 

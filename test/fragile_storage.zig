@@ -22,7 +22,7 @@ pub fn FragileStorage(comptime Inner: type) type {
 
         pub const Error = Inner.Error || error{ConnectionLost};
 
-        pub fn start(self: *Self, new: storage.New) Call(.start, storage.Started) {
+        pub fn start(self: *Self, new: storage.StartRequest) Call(.start, storage.Started) {
             return .{ .storage = self, .call = self.inner.start(new) };
         }
 
@@ -35,15 +35,15 @@ pub fn FragileStorage(comptime Inner: type) type {
             return .{ .storage = self, .call = self.inner.save_step(lease, step) };
         }
 
-        pub fn retry(self: *Self, lease: storage.Lease, next_try: storage.Retry) Call(.retry, storage.Held) {
+        pub fn retry(self: *Self, lease: storage.Lease, next_try: storage.Retry) Call(.retry, storage.LeaseStatus) {
             return .{ .storage = self, .call = self.inner.retry(lease, next_try) };
         }
 
-        pub fn renew_lease(self: *Self, lease: storage.Lease, until_ms: u64) Call(.renew_lease, storage.Held) {
+        pub fn renew_lease(self: *Self, lease: storage.Lease, until_ms: u64) Call(.renew_lease, storage.LeaseStatus) {
             return .{ .storage = self, .call = self.inner.renew_lease(lease, until_ms) };
         }
 
-        pub fn end(self: *Self, lease: storage.Lease, ended: storage.End) Call(.end, storage.Held) {
+        pub fn end(self: *Self, lease: storage.Lease, ended: storage.End) Call(.end, storage.LeaseStatus) {
             return .{ .storage = self, .call = self.inner.end(lease, ended) };
         }
 

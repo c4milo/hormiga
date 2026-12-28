@@ -27,16 +27,16 @@ pub fn write(comptime T: type, value: *const T, into: *storage.Json, features: s
     into.len = @intCast(text.len);
 }
 
-/// Writes how a step or a workflow ended: its value, or the name of its refusal. Each other error is no
+/// Writes how a step or a workflow ended: its value, or the name of its terminal error. Each other error is no
 /// answer, and comes back.
-pub fn write_answer(comptime Refusals: type, comptime T: type, result: anytype, into: *storage.Json, features: stdx.platform.CpuFeatures) anyerror!storage.Ending {
+pub fn write_answer(comptime TerminalErrors: type, comptime T: type, result: anytype, into: *storage.Json, features: stdx.platform.CpuFeatures) anyerror!storage.Ending {
     const answer = as_error_union(T, result) catch |err| {
-        const refusal = refusal_named(Refusals, @errorName(err)) orelse return err;
-        into.set(@errorName(refusal));
-        return .refused;
+        const terminal_error = terminal_error_named(TerminalErrors, @errorName(err)) orelse return err;
+        into.set(@errorName(terminal_error));
+        return .failed;
     };
     try write(T, &answer, into, features);
-    return .done;
+    return .completed;
 }
 
 /// Lets a call that cannot fail end like one that can.
@@ -44,10 +44,10 @@ fn as_error_union(comptime T: type, result: anytype) anyerror!T {
     return result;
 }
 
-/// The refusal with this name, if there is one.
-pub fn refusal_named(comptime Refusals: type, name: []const u8) ?Refusals {
-    inline for (@typeInfo(Refusals).error_set.?) |refusal| {
-        if (std.mem.eql(u8, refusal.name, name)) return @field(Refusals, refusal.name);
+/// The terminal error with this name, if there is one.
+pub fn terminal_error_named(comptime TerminalErrors: type, name: []const u8) ?TerminalErrors {
+    inline for (@typeInfo(TerminalErrors).error_set.?) |terminal_error| {
+        if (std.mem.eql(u8, terminal_error.name, name)) return @field(TerminalErrors, terminal_error.name);
     }
     return null;
 }

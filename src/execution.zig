@@ -10,7 +10,7 @@ const Job = @import("workflow.zig").Job;
 const Progress = @import("progress.zig").Progress;
 
 const Event = event_module.Event;
-const RenewLeasePort = storage_port.Port(storage_port.RenewLease, storage.Held);
+const RenewLeasePort = storage_port.Port(storage_port.RenewLease, storage.LeaseStatus);
 const WritePort = storage_port.Port(storage_port.Write, storage.Saved);
 
 /// What all executions of an engine share.
@@ -42,20 +42,20 @@ pub const Execution = struct {
 
     record: storage.Record,
     strings: [limits.steps_max + 1][limits.json_bytes_max]u8,
-    /// The result of the workflow, or the name of its refusal.
+    /// The result of the workflow, or the name of its terminal error.
     outcome: storage.Json,
     progress: Progress,
     departure: Departure,
-    /// When to keep the lease next.
+    /// When to renew the lease next.
     renew_at_ms: u64,
     lease_until_ms: u64,
-    /// The end of the lease that `keep` asks for.
+    /// The end of the lease that the current renewal asks for.
     lease_asked_ms: u64,
     /// Another process can have the workflow, or the storage failed. This one writes nothing more.
     is_lost: bool,
     /// When to say that the workflow is stuck.
     stuck_at_ms: u64,
-    wait_ms: u64,
+    retry_delay_ms: u64,
     try_at_ms: u64,
     /// The storage has the workflow again, and it is due at this time. The scheduler takes the value.
     due_ms: ?u64,
@@ -77,11 +77,11 @@ pub const Execution = struct {
         std.debug.assert(record.step_count <= limits.steps_max);
         execution.progress = .{ .record = record, .features = execution.shared.features, .strings = &execution.strings };
         execution.lease_until_ms = lease_until_ms;
-        execution.renew_at_ms = now_ms + limits.lease_renew_ms;
+        execution.renew_at_ms = now_ms + limits.lease_renew_interval_ms;
         execution.is_lost = false;
-        execution.stuck_at_ms = if (record.attempts >= limits.stuck_attempts) now_ms else record.last_step_ms + limits.stuck_ms;
+        execution.stuck_at_ms = if (record.failed_attempts >= limits.stuck_failed_attempts) now_ms else record.last_step_ms + limits.stuck_ms;
         execution.due_ms = null;
-        execution.emit(.{ .name = .claimed, .attempts = record.attempts });
+        execution.emit(.{ .name = .claimed, .failed_attempts = record.failed_attempts });
 
         execution.job.calls = calls;
         execution.state = .runs;
@@ -95,7 +95,7 @@ pub const Execution = struct {
     pub fn poll(execution: *Execution, now_ms: u64) bool {
         if (execution.state == .free) return false;
         execution.check_stuck(now_ms);
-        if (execution.needs_lease()) execution.poll_keep(now_ms);
+        if (execution.needs_lease()) execution.poll_renew_lease(now_ms);
         for (0..limits.turns_per_poll_max) |_| {
             if (!execution.advance(now_ms)) return false;
         }
@@ -108,7 +108,7 @@ pub const Execution = struct {
         if (now_ms < execution.stuck_at_ms) return;
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
         const record = &execution.record;
-        execution.emit(.{ .name = .stuck, .attempts = record.attempts, .error_name = record.last_error.slice() });
+        execution.emit(.{ .name = .stuck, .failed_attempts = record.failed_attempts, .error_name = record.last_error.slice() });
     }
 
     fn advance(execution: *Execution, now_ms: u64) bool {
@@ -185,13 +185,13 @@ pub const Execution = struct {
     fn end_step(execution: *Execution, now_ms: u64) void {
         const record = &execution.record;
         const ending = record.steps[record.step_count].ending;
-        record.waits = 0;
-        record.attempts = 0;
+        record.retries = 0;
+        record.failed_attempts = 0;
         record.last_error = .{};
         record.last_step_ms = now_ms;
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
         execution.progress.save = .saved;
-        execution.emit(.{ .name = if (ending == .done) .step_done else .step_refused });
+        execution.emit(.{ .name = if (ending == .completed) .step_completed else .step_failed });
     }
 
     fn advance_leave(execution: *Execution, now_ms: u64) bool {
@@ -228,8 +228,8 @@ pub const Execution = struct {
         }
         execution.write.begin(.{ .lease = record.lease(), .what = .{ .retry = .{
             .due_ms = execution.try_at_ms,
-            .waits = record.waits,
-            .attempts = record.attempts,
+            .retries = record.retries,
+            .failed_attempts = record.failed_attempts,
             .last_error = record.last_error.slice(),
         } } });
     }
@@ -238,10 +238,10 @@ pub const Execution = struct {
     fn count_pause(execution: *Execution, err: anyerror) void {
         const record = &execution.record;
         const is_failure = err != error.NotReady;
-        execution.wait_ms = next_wait(record, execution.shared.seed);
-        execution.try_at_ms += execution.wait_ms;
-        record.waits +|= 1;
-        record.attempts +|= @intFromBool(is_failure);
+        execution.retry_delay_ms = next_wait(record, execution.shared.seed);
+        execution.try_at_ms += execution.retry_delay_ms;
+        record.retries +|= 1;
+        record.failed_attempts +|= @intFromBool(is_failure);
         record.last_error = if (is_failure) .cut(@errorName(err)) else .{};
     }
 
@@ -252,15 +252,15 @@ pub const Execution = struct {
             .pause => |err| {
                 execution.due_ms = execution.try_at_ms;
                 execution.emit(.{
-                    .name = .waits,
+                    .name = .retry_scheduled,
                     .error_name = @errorName(err),
-                    .attempts = execution.record.attempts,
-                    .wait_ms = execution.wait_ms,
+                    .failed_attempts = execution.record.failed_attempts,
+                    .retry_delay_ms = execution.retry_delay_ms,
                 });
             },
             .end => |ending| execution.emit(switch (ending) {
-                .done => .{ .name = .done },
-                .refused => .{ .name = .refused, .error_name = execution.outcome.slice() },
+                .completed => .{ .name = .completed },
+                .failed => .{ .name = .failed, .error_name = execution.outcome.slice() },
             }),
         }
     }
@@ -280,21 +280,21 @@ pub const Execution = struct {
 
     /// Keeps the lease while the function runs. A lease that ends stops the function, because another
     /// process can have the workflow by then.
-    fn poll_keep(execution: *Execution, now_ms: u64) void {
+    fn poll_renew_lease(execution: *Execution, now_ms: u64) void {
         if (execution.renew_lease.is_busy) {
             if (execution.renew_lease.poll()) |answer| execution.end_renew_lease(answer);
         }
         if (now_ms >= execution.lease_until_ms) execution.lose();
         // A clock that steps back must not put this off.
-        execution.renew_at_ms = @min(execution.renew_at_ms, now_ms + limits.lease_renew_ms);
+        execution.renew_at_ms = @min(execution.renew_at_ms, now_ms + limits.lease_renew_interval_ms);
         if (execution.is_lost or execution.renew_lease.is_busy or now_ms < execution.renew_at_ms) return;
         execution.lease_asked_ms = now_ms + limits.lease_ms;
-        execution.renew_at_ms = now_ms + limits.lease_renew_ms;
+        execution.renew_at_ms = now_ms + limits.lease_renew_interval_ms;
         execution.renew_lease.begin(.{ execution.record.lease(), execution.lease_asked_ms });
         if (execution.renew_lease.poll()) |answer| execution.end_renew_lease(answer);
     }
 
-    fn end_renew_lease(execution: *Execution, answer: anyerror!storage.Held) void {
+    fn end_renew_lease(execution: *Execution, answer: anyerror!storage.LeaseStatus) void {
         const held = answer catch |err| return execution.emit_failure(err);
         if (held == .lost) execution.lose() else execution.lease_until_ms = execution.lease_asked_ms;
     }
@@ -302,7 +302,7 @@ pub const Execution = struct {
     fn lose(execution: *Execution) void {
         if (execution.is_lost) return;
         execution.is_lost = true;
-        execution.emit(.{ .name = .lost });
+        execution.emit(.{ .name = .lease_lost });
     }
 
     fn emit_failure(execution: *Execution, err: anyerror) void {
@@ -335,5 +335,5 @@ pub const Execution = struct {
 };
 
 fn next_wait(record: *const storage.Record, seed: u64) u64 {
-    return retry.wait_ms(record.waits, stdx.hash.xxh64(.scalar, seed ^ record.fence, &record.id.bytes));
+    return retry.delay_ms(record.retries, stdx.hash.xxh64(.scalar, seed ^ record.fence, &record.id.bytes));
 }

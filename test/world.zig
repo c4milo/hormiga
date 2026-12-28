@@ -63,9 +63,9 @@ pub const World = struct {
     pub fn observe(world: *World, event: *const hormiga.Event) void {
         world.events.getPtr(event.name).* += 1;
         world.last_error = .cut(event.error_name);
-        if (event.name != .waits) return;
-        world.last_wait_ms = event.wait_ms;
-        world.last_attempts = event.attempts;
+        if (event.name != .retry_scheduled) return;
+        world.last_wait_ms = event.retry_delay_ms;
+        world.last_attempts = event.failed_attempts;
     }
 
     /// The price of an order. It gives another one each time.

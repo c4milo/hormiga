@@ -43,14 +43,14 @@ const PostgresBacking = struct {
     fn saved_from(row: *const test_queries.FindSaved.Row) Saved {
         return .{
             .input = hormiga.storage.Json.from(row.input.text).?,
-            .ending = if (!row.is_ended) null else if (row.is_refused) .refused else .done,
+            .ending = if (!row.is_ended) null else if (row.is_failed) .failed else .completed,
             .outcome = hormiga.storage.Json.from(row.outcome).?,
             .fence = @intCast(row.fence),
             .due_ms = @intCast(@divFloor(row.due.unix_microseconds, std.time.us_per_ms)),
-            .attempts = @intCast(row.attempts),
+            .failed_attempts = @intCast(row.failed_attempts),
             .last_error = .cut(row.last_error),
             .step_count = @intCast(row.steps),
-            .has_refusal = row.has_refusal,
+            .has_failed_step = row.has_failed_step,
         };
     }
 };
@@ -67,8 +67,8 @@ test "a crash at each point, and a second one at each point of the next process"
     try crash_test.check_two_crashes(Shop);
 }
 
-test "a refusal takes the same way after a crash at each point" {
-    try crash_test.check_crash_after_refusal(Shop);
+test "a workflow ends with the same terminal error after a crash at each point" {
+    try crash_test.check_crash_after_terminal_error(Shop);
 }
 
 test "a storage call that fails at each point does no harm" {

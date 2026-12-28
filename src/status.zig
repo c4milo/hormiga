@@ -11,9 +11,9 @@ pub fn Status(comptime Workflow: type) type {
         not_found,
         /// It has not ended. It can wait for a new try, or for a process to claim it.
         running,
-        done: Workflow.Result,
-        /// The final error that ended it.
-        refused: Workflow.Run.Refusal,
+        completed: Workflow.Result,
+        /// The terminal error that ended it.
+        failed: Workflow.Run.TerminalError,
     };
 }
 
@@ -45,8 +45,8 @@ pub fn FindStatus(comptime Storage: type, comptime Workflow: type) type {
 fn read(comptime Workflow: type, outcome: *const storage.Outcome, strings: *[limits.json_bytes_max]u8, features: stdx.platform.CpuFeatures) value.ReadError!Status(Workflow) {
     const text = outcome.text.slice();
     return switch (outcome.ending) {
-        .done => .{ .done = try value.read(Workflow.Result, text, strings, features) },
+        .completed => .{ .completed = try value.read(Workflow.Result, text, strings, features) },
         // A changed function can lack an error that an older version of it gave.
-        .refused => .{ .refused = value.refusal_named(Workflow.Run.Refusal, text) orelse return error.SavedValueUnreadable },
+        .failed => .{ .failed = value.terminal_error_named(Workflow.Run.TerminalError, text) orelse return error.SavedValueUnreadable },
     };
 }

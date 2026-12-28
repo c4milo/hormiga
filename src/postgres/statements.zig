@@ -20,12 +20,12 @@ pub const StartWorkflow = Statement(
 pub const ClaimWorkflow = Statement(
     "claim_workflow",
     struct { kinds: []const []const u8, versions: []const i64, now: Timestamp, lease_until: Timestamp },
-    struct { kind: []const u8, id: Uuid, version: i64, fence: i64, input: Json, waits: i64, attempts: i64, last_step: Timestamp, last_error: []const u8 },
+    struct { kind: []const u8, id: Uuid, version: i64, fence: i64, input: Json, retries: i64, failed_attempts: i64, last_step: Timestamp, last_error: []const u8 },
 );
 pub const ListSteps = Statement(
     "list_steps",
     struct { kind: []const u8, workflow_id: Uuid, rows_max: i64 },
-    struct { name: []const u8, step_id: ?Uuid, result: ?Json, refusal: ?[]const u8 },
+    struct { name: []const u8, step_id: ?Uuid, result: ?Json, error_name: ?[]const u8 },
 );
 pub const FindNextDue = Statement(
     "find_next_due",
@@ -34,12 +34,12 @@ pub const FindNextDue = Statement(
 );
 pub const SaveStep = Statement(
     "save_step",
-    struct { kind: []const u8, workflow_id: Uuid, fence: i64, name: []const u8, step_id: ?Uuid, now: Timestamp, result: ?Json, refusal: ?[]const u8 },
+    struct { kind: []const u8, workflow_id: Uuid, fence: i64, name: []const u8, step_id: ?Uuid, now: Timestamp, result: ?Json, error_name: ?[]const u8 },
     struct { is_saved: bool },
 );
 pub const RetryWorkflow = Statement(
     "retry_workflow",
-    struct { kind: []const u8, id: Uuid, fence: i64, due: Timestamp, waits: i64, attempts: i64, last_error: []const u8 },
+    struct { kind: []const u8, id: Uuid, fence: i64, due: Timestamp, retries: i64, failed_attempts: i64, last_error: []const u8 },
     Touched,
 );
 pub const RenewLease = Statement(
@@ -49,7 +49,7 @@ pub const RenewLease = Statement(
 );
 pub const EndWorkflow = Statement(
     "end_workflow",
-    struct { kind: []const u8, id: Uuid, fence: i64, now: Timestamp, result: ?Json, refusal: ?[]const u8 },
+    struct { kind: []const u8, id: Uuid, fence: i64, now: Timestamp, result: ?Json, error_name: ?[]const u8 },
     Touched,
 );
 pub const FindAbandonedWorkflow = Statement(
@@ -61,7 +61,7 @@ pub const FindAbandonedWorkflow = Statement(
 pub const FindStatus = Statement(
     "find_status",
     struct { kind: []const u8, id: Uuid },
-    struct { is_ended: bool, result: ?Json, refusal: ?[]const u8 },
+    struct { is_ended: bool, result: ?Json, error_name: ?[]const u8 },
 );
 
 pub const all = [_]type{

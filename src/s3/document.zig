@@ -28,13 +28,13 @@ pub const Head = struct {
     version: u32,
     fence: u64,
     due_ms: u64,
-    waits: u32,
-    attempts: u32,
+    retries: u32,
+    failed_attempts: u32,
     last_step_ms: u64,
     last_error: []const u8,
     /// Null until the workflow ends.
     ending: ?storage.Ending,
-    /// The result as JSON, or the name of the error that refused it.
+    /// The result as JSON, or the name of the terminal error.
     outcome: []const u8,
     /// JSON.
     input: []const u8,
@@ -185,11 +185,11 @@ fn test_head(input: []const u8, outcome: []const u8) Head {
         .version = 1,
         .fence = std.math.maxInt(u64),
         .due_ms = std.math.maxInt(u64),
-        .waits = std.math.maxInt(u32),
-        .attempts = std.math.maxInt(u32),
+        .retries = std.math.maxInt(u32),
+        .failed_attempts = std.math.maxInt(u32),
         .last_step_ms = std.math.maxInt(u64),
         .last_error = &@as([hormiga.limits.error_name_bytes_max]u8, @splat(1)),
-        .ending = .refused,
+        .ending = .failed,
         .outcome = outcome,
         .input = input,
         .start_id = &comptime hormiga.Uuid.nil.write_text(),
@@ -213,7 +213,7 @@ test "a workflow of the largest size fits, and comes back" {
     for (0..hormiga.limits.steps_max) |index| {
         const name: [hormiga.limits.step_name_bytes_max]u8 = @splat(@intCast(index % 31 + 1));
         const id: hormiga.Uuid = .{ .bytes = @splat(@intCast(index)) };
-        try document.add_step(&.{ .name = &name, .id = id, .ending = .refused, .text = &quotes, .now_ms = std.math.maxInt(u64) }, features_of_test);
+        try document.add_step(&.{ .name = &name, .id = id, .ending = .failed, .text = &quotes, .now_ms = std.math.maxInt(u64) }, features_of_test);
     }
     try testing.expect(document.text().len <= limits.object_bytes_max);
     const head = try read_back(document);
@@ -232,7 +232,7 @@ test "a longer first line and a shorter one leave the steps as they are" {
     const document = &test_document;
     document.clear();
     try document.write_head(&test_head("{}", ""), features_of_test);
-    try document.add_step(&.{ .name = "charge", .id = null, .ending = .done, .text = "{\"cents\":3}", .now_ms = 7 }, features_of_test);
+    try document.add_step(&.{ .name = "charge", .id = null, .ending = .completed, .text = "{\"cents\":3}", .now_ms = 7 }, features_of_test);
     const long: [hormiga.limits.json_bytes_max]u8 = @splat('"');
     for ([_][]const u8{ &long, "", &long, "null" }) |outcome| {
         _ = try read_back(document);

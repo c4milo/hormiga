@@ -37,8 +37,8 @@ test "a crash at each point, and a second one at each point of the next process"
     try crash_test.check_two_crashes(Shop);
 }
 
-test "a refusal takes the same way after a crash at each point" {
-    try crash_test.check_crash_after_refusal(Shop);
+test "a workflow ends with the same terminal error after a crash at each point" {
+    try crash_test.check_crash_after_terminal_error(Shop);
 }
 
 test "a storage call that fails at each point does no harm" {
@@ -118,7 +118,7 @@ test "of two processes that claim one workflow at once, one gets it" {
 
     const records = try gpa.create([2]hormiga.storage.Record);
     defer gpa.destroy(records);
-    const request: hormiga.storage.ClaimRequest = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = 10, .lease_until_ms = 110 };
+    const request: hormiga.storage.ClaimRequest = .{ .registered_workflows = &.{.{ .kind = kind, .version = 1 }}, .now_ms = 10, .lease_until_ms = 110 };
     var claims = [_]@TypeOf(processes[0].storage.claim(request, &records[0])){ processes[0].storage.claim(request, &records[0]), processes[1].storage.claim(request, &records[1]) };
     s3_shop.second = &processes[1].client;
     defer s3_shop.second = null;

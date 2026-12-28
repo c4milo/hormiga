@@ -8,10 +8,10 @@
 //! What must hold:
 //!   start          A second start with the same kind and ID changes nothing.
 //!   claim          One process gets the workflow, with a fence that is one more than the last. It gives
-//!                  only a kind and a version that are in `ClaimRequest.known`, and no more than
+//!                  only a kind and a version that are in `ClaimRequest.registered_workflows`, and no more than
 //!                  `limits.steps_max` steps.
-//!   save_step      The first save of a step wins, and an old fence is refused. A save sets `waits` and
-//!                  `attempts` to zero, clears `last_error`, and sets `last_step_ms`.
+//!   save_step      The first save of a step wins, and an old fence is refused. A save sets `retries` and
+//!                  `failed_attempts` to zero, clears `last_error`, and sets `last_step_ms`.
 //!   retry          An old fence is refused.
 //!   renew_lease    An old fence is refused.
 //!   end            Once, and an old fence is refused.
@@ -65,15 +65,15 @@ pub const Json = Bounded(limits.json_bytes_max);
 /// How a step or a workflow ended. A storage keeps it beside the text.
 pub const Ending = enum {
     /// The text is the result, as JSON.
-    done,
-    /// The text is the name of the error that refused it.
-    refused,
+    completed,
+    /// The text is the name of a terminal error.
+    failed,
 };
 
 /// A kind and a version that a process can run.
-pub const Known = struct { kind: []const u8, version: u32 };
+pub const RegisteredWorkflow = struct { kind: []const u8, version: u32 };
 
-pub const New = struct {
+pub const StartRequest = struct {
     kind: []const u8,
     id: Uuid,
     version: u32,
@@ -85,7 +85,7 @@ pub const New = struct {
 pub const Started = enum { started, exists };
 
 pub const ClaimRequest = struct {
-    known: []const Known,
+    registered_workflows: []const RegisteredWorkflow,
     now_ms: u64,
     /// The end of the lease of what is claimed.
     lease_until_ms: u64,
@@ -97,7 +97,7 @@ pub const ClaimRequest = struct {
 
 pub const Claimed = union(enum) {
     claimed,
-    /// No due workflow was found. The time is the earliest one at which a known workflow will be due, if there is
+    /// No due workflow was found. The time is the earliest one at which a registered workflow will be due, if there is
     /// one. A storage that has not seen each workflow yet gives `ClaimRequest.now_ms`, and the engine claims again at once.
     none_due: ?u64,
 };
@@ -116,12 +116,14 @@ pub const Step = struct {
 
 /// `lost` says that another process claimed the workflow, or that it has ended.
 pub const Saved = enum { saved, exists, lost };
-pub const Held = enum { held, lost };
+/// Whether the write had the current fence. After `retry` or `end`, `held` means that the write was saved. `lost` is as in
+/// `Saved`.
+pub const LeaseStatus = enum { held, lost };
 
 pub const Retry = struct {
     due_ms: u64,
-    waits: u32,
-    attempts: u32,
+    retries: u32,
+    failed_attempts: u32,
     /// Empty when nothing went wrong.
     last_error: []const u8,
 };
@@ -158,10 +160,10 @@ pub const Record = struct {
     version: u32,
     fence: u64,
     input: Json,
-    /// The waits since the last finished step. They set how long the next one is.
-    waits: u32,
+    /// The retries that were scheduled since the last finished step. They set how long the next wait is.
+    retries: u32,
     /// The tries that got no answer since the last finished step.
-    attempts: u32,
+    failed_attempts: u32,
     /// The time of the last finished step, or of the start.
     last_step_ms: u64,
     last_error: ErrorName,
@@ -185,9 +187,9 @@ pub fn check(comptime Storage: type) void {
         .{ "start", Started },
         .{ "claim", Claimed },
         .{ "save_step", Saved },
-        .{ "retry", Held },
-        .{ "renew_lease", Held },
-        .{ "end", Held },
+        .{ "retry", LeaseStatus },
+        .{ "renew_lease", LeaseStatus },
+        .{ "end", LeaseStatus },
         .{ "find_abandoned", ?Abandoned },
         .{ "find_status", Status },
     };

@@ -12,7 +12,7 @@ pub const Scheduler = struct {
     shared: execution_module.Shared,
     executions: []Execution,
     /// The kinds and the versions that this process can run, and at the same index the functions of each.
-    known: []const storage.Known,
+    registered_workflows: []const storage.RegisteredWorkflow,
     jobs: []const *const Job.Calls,
 
     claim: storage_port.Port(storage_port.ClaimArguments, storage.Claimed),
@@ -96,7 +96,7 @@ pub const Scheduler = struct {
         // A workflow that starts after this can be too late for this claim, so its start asks for another one.
         scheduler.storage_poll_at_ms = std.math.maxInt(u64);
         scheduler.claim.begin(.{ .{
-            .known = scheduler.known,
+            .registered_workflows = scheduler.registered_workflows,
             .now_ms = now_ms,
             .lease_until_ms = scheduler.lease_until_ms,
             .resume_scan = scheduler.resume_scan,
@@ -106,11 +106,11 @@ pub const Scheduler = struct {
     }
 
     fn job_of(scheduler: *const Scheduler, record: *const storage.Record) *const Job.Calls {
-        for (scheduler.known, scheduler.jobs) |known, calls| {
-            if (known.version == record.version and std.mem.eql(u8, known.kind, record.kind.slice())) return calls;
+        for (scheduler.registered_workflows, scheduler.jobs) |registered, calls| {
+            if (registered.version == record.version and std.mem.eql(u8, registered.kind, record.kind.slice())) return calls;
         }
         // A storage that gives another workflow breaks its contract.
-        std.debug.panic("the storage gave a workflow that is not in ClaimRequest.known", .{});
+        std.debug.panic("the storage gave a workflow that is not in ClaimRequest.registered_workflows", .{});
     }
 
     fn poll_abandoned(scheduler: *Scheduler, now_ms: u64) void {
@@ -125,7 +125,7 @@ pub const Scheduler = struct {
             .kind = workflow.kind.slice(),
             .id = workflow.id,
             .version = workflow.version,
-            .late_ms = now_ms -| workflow.due_ms,
+            .overdue_ms = now_ms -| workflow.due_ms,
         });
     }
 

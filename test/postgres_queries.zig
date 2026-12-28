@@ -4,22 +4,22 @@ const hormiga_postgres = @import("hormiga_postgres");
 const trompa = @import("trompa");
 
 pub const FindSaved = trompa.Statement(
-    \\SELECT input, ended IS NOT NULL AS is_ended, coalesce(result::text, refusal, '') AS outcome, refusal IS NOT NULL AS is_refused,
-    \\  fence, due, attempts, last_error,
+    \\SELECT input, ended IS NOT NULL AS is_ended, coalesce(result::text, error_name, '') AS outcome, error_name IS NOT NULL AS is_failed,
+    \\  fence, due, failed_attempts, last_error,
     \\  (SELECT count(*) FROM hormiga_steps WHERE kind = $1 AND workflow_id = $2) AS steps,
-    \\  EXISTS (SELECT FROM hormiga_steps WHERE kind = $1 AND workflow_id = $2 AND refusal IS NOT NULL) AS has_refusal
+    \\  EXISTS (SELECT FROM hormiga_steps WHERE kind = $1 AND workflow_id = $2 AND error_name IS NOT NULL) AS has_failed_step
     \\FROM hormiga_workflows WHERE kind = $1 AND id = $2
 , struct { kind: []const u8, id: trompa.Uuid }, struct {
     input: trompa.Json,
     is_ended: bool,
     outcome: []const u8,
-    is_refused: bool,
+    is_failed: bool,
     fence: i64,
     due: trompa.Timestamp,
-    attempts: i64,
+    failed_attempts: i64,
     last_error: []const u8,
     steps: i64,
-    has_refusal: bool,
+    has_failed_step: bool,
 });
 
 /// Whether a session sleeps in the trigger of a test.

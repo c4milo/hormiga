@@ -117,7 +117,7 @@ pub fn WriteCall(comptime Storage: type) type {
     };
 }
 
-fn as_saved(answer: anyerror!storage.Held) anyerror!storage.Saved {
+fn as_saved(answer: anyerror!storage.LeaseStatus) anyerror!storage.Saved {
     return switch (try answer) {
         .held => .saved,
         .lost => .lost,

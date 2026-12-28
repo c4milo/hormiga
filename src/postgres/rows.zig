@@ -20,8 +20,8 @@ pub const Head = struct {
     version: u32,
     fence: u64,
     input: storage.Json,
-    waits: u32,
-    attempts: u32,
+    retries: u32,
+    failed_attempts: u32,
     last_step_ms: u64,
     last_error: storage.ErrorName,
 
@@ -32,8 +32,8 @@ pub const Head = struct {
             .version = try number(u32, row.version),
             .fence = try number(u64, row.fence),
             .input = storage.Json.from(row.input.text) orelse return error.Malformed,
-            .waits = try number(u32, row.waits),
-            .attempts = try number(u32, row.attempts),
+            .retries = try number(u32, row.retries),
+            .failed_attempts = try number(u32, row.failed_attempts),
             .last_step_ms = to_ms(row.last_step),
             .last_error = .cut(row.last_error),
         };
@@ -46,7 +46,7 @@ pub const Head = struct {
 };
 
 pub fn step(row: *const statements.ListSteps.Row) Error!storage.StepRecord {
-    const ended = try outcome_from(row.result, row.refusal);
+    const ended = try outcome_from(row.result, row.error_name);
     return .{
         .name = storage.StepName.from(row.name) orelse return error.Malformed,
         .id = if (row.step_id) |id| uuid_from(id) else null,
@@ -56,13 +56,13 @@ pub fn step(row: *const statements.ListSteps.Row) Error!storage.StepRecord {
 }
 
 pub fn status(row: *const statements.FindStatus.Row) Error!storage.Status {
-    return if (row.is_ended) .{ .ended = try outcome_from(row.result, row.refusal) } else .running;
+    return if (row.is_ended) .{ .ended = try outcome_from(row.result, row.error_name) } else .running;
 }
 
-fn outcome_from(result: ?trompa.Json, refusal: ?[]const u8) Error!storage.Outcome {
-    const text = if (result) |json| json.text else refusal orelse return error.Malformed;
+fn outcome_from(result: ?trompa.Json, error_name: ?[]const u8) Error!storage.Outcome {
+    const text = if (result) |json| json.text else error_name orelse return error.Malformed;
     return .{
-        .ending = if (result == null) .refused else .done,
+        .ending = if (result == null) .failed else .completed,
         .text = storage.Json.from(text) orelse return error.Malformed,
     };
 }
@@ -79,12 +79,12 @@ pub fn abandoned(row: *const statements.FindAbandonedWorkflow.Row) Error!storage
 /// How a step or a workflow ended, as its two columns.
 pub const Outcome = struct {
     result: ?trompa.Json,
-    refusal: ?[]const u8,
+    error_name: ?[]const u8,
 
     pub fn of(ending: storage.Ending, text: []const u8) Outcome {
         return switch (ending) {
-            .done => .{ .result = .{ .text = text }, .refusal = null },
-            .refused => .{ .result = null, .refusal = text },
+            .completed => .{ .result = .{ .text = text }, .error_name = null },
+            .failed => .{ .result = null, .error_name = text },
         };
     }
 };
@@ -125,7 +125,7 @@ test "a time keeps its milliseconds, and the ends have a place" {
 }
 
 test "a row that a person broke is malformed" {
-    const row: statements.ListSteps.Row = .{ .name = "a", .step_id = null, .result = null, .refusal = null };
+    const row: statements.ListSteps.Row = .{ .name = "a", .step_id = null, .result = null, .error_name = null };
     try std.testing.expectError(error.Malformed, step(&row));
     try std.testing.expectError(error.Malformed, number(u32, -1));
 }

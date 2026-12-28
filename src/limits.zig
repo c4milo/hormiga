@@ -15,17 +15,17 @@ pub const json_bytes_max: usize = 4096;
 pub const steps_max: usize = 64;
 
 /// The first wait before a new try. Each next one is twice as long.
-pub const wait_first_ms: u64 = 50;
+pub const retry_initial_interval_ms: u64 = 50;
 /// The longest wait before a new try.
-pub const wait_last_ms: u64 = 30_000;
+pub const retry_max_interval_ms: u64 = 30_000;
 
 /// How long a process holds a workflow without a word to the storage.
 pub const lease_ms: u64 = 30_000;
-/// How often a process keeps its lease: three times in each lease, so one lost answer is no harm.
-pub const lease_renew_ms: u64 = 10_000;
+/// How often a process renews its lease: three times in each lease, so one lost answer is no harm.
+pub const lease_renew_interval_ms: u64 = 10_000;
 
 /// The tries without an answer, since the last finished step, that make a workflow stuck.
-pub const stuck_attempts: u32 = 10;
+pub const stuck_failed_attempts: u32 = 10;
 /// The time without a finished step that makes a workflow stuck.
 pub const stuck_ms: u64 = 900_000;
 
@@ -43,6 +43,6 @@ pub const key_bytes_max: usize = kind_bytes_max + 1 + stdx.uuid.constants.text_l
 
 comptime {
     if (key_bytes_max > 255) @compileError("a key must fit where Stripe takes it");
-    if (lease_renew_ms * 2 >= lease_ms) @compileError("a lease must live through one lost answer");
-    if (wait_first_ms < 2) @compileError("half of the first wait must not be zero");
+    if (lease_renew_interval_ms * 2 >= lease_ms) @compileError("a lease must live through one lost answer");
+    if (retry_initial_interval_ms < 2) @compileError("half of the first wait must not be zero");
 }

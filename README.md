@@ -131,10 +131,10 @@ The example's [build.zig](examples/order/build.zig) is a whole file that you can
 
 ## Write a workflow
 
-### 1. Name the errors that are final
+### 1. Name the terminal errors
 
-A declined card is an answer. A lost connection is not. List the final errors, and Hormiga treats every other
-one as "no answer yet":
+A declined card is an answer. It is a *terminal error*: Hormiga saves it and does not try the step again. A lost
+connection is no answer. List the terminal errors, and Hormiga treats every other one as "no answer yet":
 
 ```zig
 const Run = hormiga.Run(error{CardDeclined});
@@ -176,7 +176,7 @@ const Charge = struct {
 };
 ```
 
-### 3. Handle a final error
+### 3. Handle a terminal error
 
 To undo earlier work, add a step where you catch the error:
 
@@ -263,8 +263,8 @@ var strings: [hormiga.limits.json_bytes_max]u8 = undefined;
 switch (try await(engine.status(ShipOrder, order_id, now_ms, &strings))) {
     .not_found => {}, // Nobody started it.
     .running => {}, // It has not ended.
-    .done => |receipt| show(receipt),
-    .refused => |err| explain(err), // One of the errors that you listed.
+    .completed => |receipt| show(receipt),
+    .failed => |err| explain(err), // One of the errors that you listed.
 }
 ```
 
@@ -276,11 +276,11 @@ If another version of the workflow saved a result of another type, `status` give
 
 | Event | What it tells you |
 | --- | --- |
-| `claimed`, `step_done`, `step_refused`, `done`, `refused` | Normal progress. `refused` means that the workflow ended with a final error |
-| `waits` | A try gave no answer. The event has the error, the number of tries and the next wait |
+| `claimed`, `step_completed`, `step_failed`, `completed`, `failed` | Normal progress. `step_failed` means that a step ended with a terminal error, which the workflow can handle. `failed` means that the workflow ended with one |
+| `retry_scheduled` | A try gave no answer. The event has the error, the number of failed tries since the last finished step, and the next wait |
 | `stuck` | Too many tries, or too much time, without a finished step |
 | `abandoned` | No running program claims the workflow. Often its kind or version is no longer registered |
-| `lost` | This process lost its lease, because it renewed it too late. Another process can claim the workflow |
+| `lease_lost` | This process lost its lease, because it renewed it too late. Another process can claim the workflow |
 | `storage_failed` | A storage call failed. Hormiga tries again by itself |
 
 [event.zig](src/event.zig) lists every field.
@@ -336,9 +336,9 @@ zig build -Dpostgres run-postgres
 The first program ends while the bank works. The second one waits up to 30 seconds for the lease to end, and then
 goes on without a new price.
 
-A run can have two queries at once. Give `trompa_rotor.Client` a `requests` of at least `2 * runs_max + 2`, plus
-your own queries. The default of 64 is enough for the default 16 runs. If the client is full, the event has the
-error `QueueFull`, and the workflow waits until its lease ends.
+A workflow can have two queries at once. Give `trompa_rotor.Client` a `requests` of at least
+`2 * concurrent_workflows_max + 2`, plus your own queries. The default of 64 is enough for the default 16 workflows. If
+the client is full, the event has the error `QueueFull`, and the workflow waits until its lease ends.
 
 The tables are `hormiga_workflows`, `hormiga_steps` and `hormiga_versions`, in the first schema of the search path.
 If you have a migration tool, run the SQL of `hormiga_postgres.schema_versions` with it. Hormiga deletes no workflow

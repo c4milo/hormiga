@@ -156,7 +156,7 @@ fn tag_of(bytes: []const u8) u64 {
     return std.hash.Wyhash.hash(0, bytes);
 }
 
-const Head = struct { fence: u64, ending: ?enum { done, refused } };
+const Head = struct { fence: u64, ending: ?enum { completed, failed } };
 
 fn read_head(line: []const u8) !Head {
     var memory: [32 * 1024]u8 = undefined;

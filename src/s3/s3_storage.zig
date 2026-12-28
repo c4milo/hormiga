@@ -87,7 +87,7 @@ pub fn Storage(comptime Client: type) type {
             return .sent;
         }
 
-        pub fn start(self: *Self, new: storage.New) Call(start_module.Start) {
+        pub fn start(self: *Self, new: storage.StartRequest) Call(start_module.Start) {
             return self.call(start_module.Start, .{ .new = new, .name = .of(new.kind, new.id), .write_id = self.shared.next_write_id() });
         }
 
