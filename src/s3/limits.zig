@@ -32,15 +32,15 @@ pub const object_bytes_max: usize = head_bytes_max + core.steps_max * step_bytes
 
 /// The keys that one listing asks for.
 pub const page_keys_max: usize = 100;
-/// After this many requests, a `take` goes on to no other workflow. The write that takes one, and its new tries, can
+/// After this many requests, a `claim` goes on to no other workflow. The write that claims one, and its new tries, can
 /// still follow. The lease starts with the first request, so most of it must be left after the last.
-pub const take_requests_max: u32 = 32;
-/// After the store refused a request for a workflow that can be due, the time until a look reads it again.
+pub const claim_requests_max: u32 = 32;
+/// After the store refused a request for a workflow that can be due, the time until a claim reads it again.
 pub const refused_retry_ms: u64 = 60_000;
-/// The listings of one look for an abandoned workflow. It does not see the unfinished workflows after them.
+/// The listings of one search for an abandoned workflow. It does not see the unfinished workflows after them.
 pub const abandoned_pages_max: usize = 100;
 
-/// A `take` and a `find_abandoned` each hold the memory of a call for long, and a save must not wait for them.
+/// A `claim` and a `find_abandoned` each hold the memory of a call for long, and a save must not wait for them.
 pub const calls_min: usize = 3;
 
 /// How often one call reads an object and writes it. A write can meet one of another process, or get no answer.

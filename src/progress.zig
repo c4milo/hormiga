@@ -37,7 +37,7 @@ pub const Progress = struct {
     pub fn begin_step(progress: *Progress, name: []const u8, id: ?Uuid) Begin {
         std.debug.assert(!progress.stopping);
         // The names and the order of the steps can come from an input, so a mistake there must not end
-        // the process. It would also end each process that takes the workflow next.
+        // the process. It would also end each process that claims the workflow next.
         if (progress.pause != null) return .paused;
         if (progress.has_step) return progress.stop_with(error.StepInsideStep);
         if (!key_module.is_part(name, limits.step_name_bytes_max)) return progress.stop_with(error.StepNameInvalid);

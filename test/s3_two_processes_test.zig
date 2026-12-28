@@ -38,13 +38,13 @@ const Second = struct {
 
 test "two processes on a bad network do the work once" {
     // The simulated store fails the test at a write that breaks a rule.
-    var takes: u64 = 0;
+    var claims: u64 = 0;
     for (0..seeds) |seed| {
         errdefer std.debug.print("seed {d}\n", .{seed});
-        takes += try ship(seed);
+        claims += try ship(seed);
     }
-    // On average, each workflow was taken more than twice.
-    try std.testing.expect(takes > 2 * seeds);
+    // On average, each workflow was claimed more than twice.
+    try std.testing.expect(claims > 2 * seeds);
 }
 
 fn ship(seed: u64) !u64 {

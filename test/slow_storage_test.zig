@@ -113,20 +113,20 @@ test "a lease renewal on its way does not undo a hand-over" {
     try std.testing.expect((try case.shop.saved(Count, id(1))).due_ms <= world.now_ms);
 }
 
-test "a start while the storage looks for work does not wait for the next look" {
+test "a start during a claim does not wait for the next poll of the storage" {
     var case: Case = undefined;
     try case.init(2);
     defer case.deinit();
     const world = &case.shop.world;
     world.answer = .hangs;
-    try case.poll_until(.taken, 1);
-    // The next look is on its way, and reads before the start.
-    case.shop.storage.delays_ms.set(.take, 8);
-    while (!case.engine.home.scheduler.take.is_busy) case.poll();
+    try case.poll_until(.claimed, 1);
+    // The next claim is on its way, and reads before the start.
+    case.shop.storage.delays_ms.set(.claim, 8);
+    while (!case.engine.home.scheduler.claim.is_busy) case.poll();
     _ = try case.shop.start(&case.engine, Count, id(2), .{ .steps = 1 });
     case.shop.backing.inner.workflows[1].due_ms = world.now_ms + 9;
     const start_ms = world.now_ms;
-    try case.poll_until(.taken, 2);
+    try case.poll_until(.claimed, 2);
     try std.testing.expect(world.now_ms - start_ms < 50);
 }
 
@@ -143,7 +143,7 @@ test "a clock that steps back does not stop the engine" {
     _ = try start.wait_poll().?;
     const start_ms = world.now_ms;
     try case.poll_until(.done, 2);
-    try std.testing.expect(world.now_ms - start_ms < 2 * limits.look_ms);
+    try std.testing.expect(world.now_ms - start_ms < 2 * limits.storage_poll_interval_ms);
 }
 
 test "a lease renewal that fails once does not lose the workflow" {
@@ -152,7 +152,7 @@ test "a lease renewal that fails once does not lose the workflow" {
     defer case.deinit();
     const world = &case.shop.world;
     world.answer = .hangs;
-    try case.poll_until(.taken, 1);
+    try case.poll_until(.claimed, 1);
     case.poll_for(limits.lease_renew_ms / 2);
     world.fuse = .{ .left = 0, .only_fails = true };
     case.poll_for(3 * limits.lease_ms);

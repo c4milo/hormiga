@@ -38,7 +38,7 @@ pub fn Port(comptime Request: type, comptime Answer: type) type {
     };
 }
 
-pub const Take = struct { storage.Look, *storage.Record };
+pub const ClaimArguments = struct { storage.ClaimRequest, *storage.Record };
 /// The lease, and its new end.
 pub const RenewLease = struct { storage.Lease, u64 };
 /// The time before which an abandoned workflow was due.

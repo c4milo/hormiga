@@ -77,7 +77,7 @@ pub const Program = struct {
 
     pub fn on_finished(self: *Program, _: *Client, finished: client.Finished) void {
         for (self.storages) |held| if (held) |storage| {
-            if (storage.take_finished(finished)) return;
+            if (storage.handle_finished(finished)) return;
         };
         self.is_read = true;
     }

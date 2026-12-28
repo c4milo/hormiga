@@ -6,7 +6,7 @@ const world_module = @import("world");
 const World = world_module.World;
 const storage = hormiga.storage;
 
-pub const Operation = enum { start, take, save_step, retry, renew_lease, end, find_abandoned, find_status };
+pub const Operation = enum { start, claim, save_step, retry, renew_lease, end, find_abandoned, find_status };
 
 pub fn FragileStorage(comptime Inner: type) type {
     return struct {
@@ -17,8 +17,8 @@ pub fn FragileStorage(comptime Inner: type) type {
         /// How long each call takes, on the clock of the world. The work is done at the end of it.
         delays_ms: std.enums.EnumArray(Operation, u64) = .initFill(0),
         calls: std.enums.EnumArray(Operation, u32) = .initFill(0),
-        /// What the last look said.
-        is_continued: bool = false,
+        /// From the last `ClaimRequest`.
+        resume_scan: bool = false,
 
         pub const Error = Inner.Error || error{ConnectionLost};
 
@@ -26,9 +26,9 @@ pub fn FragileStorage(comptime Inner: type) type {
             return .{ .storage = self, .call = self.inner.start(new) };
         }
 
-        pub fn take(self: *Self, look: storage.Look, record: *storage.Record) Call(.take, storage.Taken) {
-            self.is_continued = look.is_continued;
-            return .{ .storage = self, .call = self.inner.take(look, record) };
+        pub fn claim(self: *Self, request: storage.ClaimRequest, record: *storage.Record) Call(.claim, storage.Claimed) {
+            self.resume_scan = request.resume_scan;
+            return .{ .storage = self, .call = self.inner.claim(request, record) };
         }
 
         pub fn save_step(self: *Self, lease: storage.Lease, step: storage.Step) Call(.save_step, storage.Saved) {
@@ -51,7 +51,7 @@ pub fn FragileStorage(comptime Inner: type) type {
             return .{ .storage = self, .call = self.inner.find_abandoned(due_before_ms) };
         }
 
-        pub fn find_status(self: *Self, wanted: storage.Find) Call(.find_status, storage.Status) {
+        pub fn find_status(self: *Self, wanted: storage.StatusRequest) Call(.find_status, storage.Status) {
             return .{ .storage = self, .call = self.inner.find_status(wanted) };
         }
 

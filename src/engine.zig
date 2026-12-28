@@ -19,7 +19,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
     return struct {
         const Self = @This();
         const RenewLeaseCall = storage_port.Call(Storage, "renew_lease", storage_port.RenewLease, storage_module.Held);
-        const TakeCall = storage_port.Call(Storage, "take", storage_port.Take, storage_module.Taken);
+        const ClaimCall = storage_port.Call(Storage, "claim", storage_port.ClaimArguments, storage_module.Claimed);
         const FindAbandonedCall = storage_port.Call(Storage, "find_abandoned", storage_port.FindAbandoned, ?storage_module.Abandoned);
 
         /// What each workflow takes as its first argument.
@@ -34,9 +34,9 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             seed: u64,
             /// From `stdx.platform.CpuFeatures.detect()`, once when the program starts.
             features: stdx.platform.CpuFeatures,
-            /// How often an idle engine looks for work that another process left or started. A storage that charges
-            /// for each request wants a longer time.
-            look_ms: u64 = limits.look_ms,
+            /// How often an idle engine polls the storage for due workflows. Use a longer time if the storage charges for each
+            /// request.
+            storage_poll_interval_ms: u64 = limits.storage_poll_interval_ms,
             /// Hears each event. It must not call the engine.
             observe: *const fn (Context, *const Event) void = ignore,
         };
@@ -54,7 +54,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             storage: *Storage,
             context: Context,
             observe: *const fn (Context, *const Event) void,
-            take: TakeCall,
+            claim: ClaimCall,
             find_abandoned: FindAbandonedCall,
             memories: []Memory,
         };
@@ -68,7 +68,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
 
         /// Allocates all that the engine ever uses.
         pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Self {
-            std.debug.assert(options.runs_max > 0 and options.look_ms > 0);
+            std.debug.assert(options.runs_max > 0 and options.storage_poll_interval_ms > 0);
             const home = try gpa.create(Home);
             errdefer gpa.destroy(home);
             const executions = try gpa.alloc(Execution, options.runs_max);
@@ -82,7 +82,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             home.storage = options.storage;
             home.context = options.context;
             home.observe = options.observe;
-            home.take = .{ .storage = options.storage };
+            home.claim = .{ .storage = options.storage };
             home.find_abandoned = .{ .storage = options.storage };
             home.memories = memories;
             home.scheduler = .{
@@ -95,8 +95,8 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
                 .executions = executions,
                 .known = &known,
                 .jobs = &jobs,
-                .look_ms = options.look_ms,
-                .take = home.take.port(),
+                .storage_poll_interval_ms = options.storage_poll_interval_ms,
+                .claim = home.claim.port(),
                 .find_abandoned = home.find_abandoned.port(),
             };
             return .{ .home = home };
@@ -143,7 +143,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
                     .now_ms = pending.now_ms,
                 });
                 const answer = pending.call.?.wait_poll() orelse return null;
-                pending.home.scheduler.look_by(0);
+                pending.home.scheduler.request_storage_poll(0);
                 return answer;
             }
 
@@ -163,10 +163,10 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             };
         }
 
-        /// Looks for work at the next poll. `start` does this by itself. Call it when the program
+        /// Makes the next call of `poll` claim due workflows. `start` does this by itself. Call it when the program
         /// started a workflow in another way.
         pub fn wake(engine: Self) void {
-            engine.home.scheduler.look_by(0);
+            engine.home.scheduler.request_storage_poll(0);
         }
 
         /// Goes on with each workflow. Call it in each round of the event loop, with the time in
@@ -175,7 +175,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             return engine.home.scheduler.poll(now_ms);
         }
 
-        /// Takes no more work, and stops each function at its current wait. Poll on until `is_idle`. Then
+        /// Claims no more work, and stops each function at its current wait. Poll on until `is_idle`. Then
         /// another process can go on with the workflows at once.
         pub fn stop(engine: Self) void {
             engine.home.scheduler.shared.stopping = true;

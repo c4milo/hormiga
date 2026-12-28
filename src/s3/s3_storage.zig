@@ -5,7 +5,7 @@ const hormiga = @import("hormiga");
 const call_module = @import("call.zig");
 const exchange_module = @import("exchange.zig");
 const limits = @import("limits.zig");
-const look_module = @import("look.zig");
+const scan_module = @import("scan.zig");
 const start_module = @import("start.zig");
 const update_module = @import("update.zig");
 
@@ -30,7 +30,7 @@ pub fn Storage(comptime Client: type) type {
             /// How the key of each object starts. Two programs with one bucket each have their own.
             prefix: []const u8 = "hormiga/",
             /// From a random source, and another one in each process and at each start. Two processes with one seed could
-            /// both take one workflow.
+            /// both claim one workflow.
             seed: u64,
             /// The most calls at once, `limits.calls_min` or more. Each takes about 640 KiB, and one more call waits.
             calls_max: usize = 8,
@@ -49,7 +49,7 @@ pub fn Storage(comptime Client: type) type {
             if (options.prefix.len > limits.prefix_bytes_max) return error.PrefixTooLong;
             const exchanges = try gpa.alloc(exchange_module.Exchange, options.calls_max);
             for (exchanges) |*exchange| {
-                exchange.is_taken = false;
+                exchange.is_acquired = false;
                 exchange.state = .idle;
             }
             return .{ .shared = .{
@@ -68,11 +68,11 @@ pub fn Storage(comptime Client: type) type {
         /// The client calls this when a request has ended. So the storage is the handler of its client, or the program's
         /// handler calls it. Poll the engine after it.
         pub fn on_finished(self: *Self, _: *Client, finished: client_module.Finished) void {
-            _ = self.take_finished(finished);
+            _ = self.handle_finished(finished);
         }
 
         /// The same, for a client with requests of the program too. Gives false when the request is not the storage's.
-        pub fn take_finished(self: *Self, finished: client_module.Finished) bool {
+        pub fn handle_finished(self: *Self, finished: client_module.Finished) bool {
             for (self.shared.exchanges) |*exchange| {
                 if (finished.request != &exchange.request) continue;
                 exchange.state = .finished;
@@ -91,8 +91,8 @@ pub fn Storage(comptime Client: type) type {
             return self.call(start_module.Start, .{ .new = new, .name = .of(new.kind, new.id), .write_id = self.shared.next_write_id() });
         }
 
-        pub fn take(self: *Self, look: storage.Look, record: *storage.Record) Call(look_module.Take) {
-            return self.call(look_module.Take, .{ .look = look, .record = record, .round = &self.shared.round, .write_id = self.shared.next_write_id() });
+        pub fn claim(self: *Self, request: storage.ClaimRequest, record: *storage.Record) Call(scan_module.Claim) {
+            return self.call(scan_module.Claim, .{ .request = request, .record = record, .scan = &self.shared.scan, .write_id = self.shared.next_write_id() });
         }
 
         pub fn save_step(self: *Self, lease: storage.Lease, step: storage.Step) Call(update_module.Update) {
@@ -112,11 +112,11 @@ pub fn Storage(comptime Client: type) type {
         }
 
         /// The engine asks for what was due `limits.stuck_ms` ago, so the time of the requests is that much later.
-        pub fn find_abandoned(self: *Self, due_before_ms: u64) Call(look_module.FindAbandoned) {
-            return self.call(look_module.FindAbandoned, .{ .due_before_ms = due_before_ms, .now_ms = due_before_ms +| hormiga.limits.stuck_ms });
+        pub fn find_abandoned(self: *Self, due_before_ms: u64) Call(scan_module.FindAbandoned) {
+            return self.call(scan_module.FindAbandoned, .{ .due_before_ms = due_before_ms, .now_ms = due_before_ms +| hormiga.limits.stuck_ms });
         }
 
-        pub fn find_status(self: *Self, wanted: storage.Find) Call(start_module.FindStatus) {
+        pub fn find_status(self: *Self, wanted: storage.StatusRequest) Call(start_module.FindStatus) {
             return self.call(start_module.FindStatus, .{ .name = .of(wanted.kind, wanted.id), .now_ms = wanted.now_ms });
         }
 

@@ -123,7 +123,7 @@ test "a refusal takes the same way after a crash at each point" {
     try crash_test.check_crash_after_refusal(Shop);
 }
 
-test "of two processes that start or take one workflow at once, one does it" {
+test "of two processes that start or claim one workflow at once, one does it" {
     var two: TwoStorages = undefined;
     try two.init();
     defer two.deinit();
@@ -137,32 +137,32 @@ test "of two processes that start or take one workflow at once, one does it" {
         const started = try storage_contract.race(hormiga.storage.Started, &starts, settle);
         try std.testing.expect((started[0] == .started) != (started[1] == .started));
 
-        const look: hormiga.storage.Look = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
-        var takes = [_]@TypeOf(first.take(look, &records[0])){ first.take(look, &records[0]), second.take(look, &records[1]) };
-        const taken = try storage_contract.race(hormiga.storage.Taken, &takes, settle);
-        try std.testing.expect((taken[0] == .taken) != (taken[1] == .taken));
-        const winner: usize = if (taken[0] == .taken) 0 else 1;
+        const request: hormiga.storage.ClaimRequest = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
+        var claims = [_]@TypeOf(first.claim(request, &records[0])){ first.claim(request, &records[0]), second.claim(request, &records[1]) };
+        const claimed = try storage_contract.race(hormiga.storage.Claimed, &claims, settle);
+        try std.testing.expect((claimed[0] == .claimed) != (claimed[1] == .claimed));
+        const winner: usize = if (claimed[0] == .claimed) 0 else 1;
         try std.testing.expectEqual(1, records[winner].fence);
         const ended = try two.contract().wait(two.storages[winner].end(records[winner].lease(), .{ .ending = .done, .text = "null", .now_ms = two.epoch_ms }));
         try std.testing.expectEqual(.held, ended);
     }
 }
 
-test "a look goes on after the first listing" {
+test "a claim goes on after the first listing" {
     const count = 120;
     var two: TwoStorages = undefined;
     try two.init();
     defer two.deinit();
     for (0..count) |index| try std.testing.expectEqual(.started, try two.start(kind, id(@intCast(index)), "{}"));
-    var is_taken: [count]bool = @splat(false);
+    var is_claimed: [count]bool = @splat(false);
     for (0..count) |_| {
-        try std.testing.expectEqual(.taken, try two.contract().take(0, &record));
+        try std.testing.expectEqual(.claimed, try two.contract().claim(0, &record));
         for (0..count) |index| {
-            if (std.meta.eql(record.id, id(@intCast(index)))) is_taken[index] = true;
+            if (std.meta.eql(record.id, id(@intCast(index)))) is_claimed[index] = true;
         }
     }
-    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 100 }, try two.contract().take(0, &record));
-    for (is_taken) |taken| try std.testing.expect(taken);
+    try std.testing.expectEqual(hormiga.storage.Claimed{ .none_due = 100 }, try two.contract().claim(0, &record));
+    for (is_claimed) |claimed| try std.testing.expect(claimed);
 }
 
 test "a kind may have odd characters, and a workflow may reach each limit" {
@@ -178,14 +178,14 @@ test "a kind may have odd characters, and a workflow may reach each limit" {
     // Each quote takes two bytes in the object.
     @memset(long, '"');
     try std.testing.expectEqual(.started, try two.start(odd, .nil, long));
-    const look: hormiga.storage.Look = .{ .known = &.{.{ .kind = odd, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
-    try std.testing.expectEqual(.taken, try contract.wait(storage.take(look, &record)));
+    const request: hormiga.storage.ClaimRequest = .{ .known = &.{.{ .kind = odd, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
+    try std.testing.expectEqual(.claimed, try contract.wait(storage.claim(request, &record)));
     for (0..hormiga.limits.steps_max) |index| {
         const step: hormiga.storage.Step = .{ .name = odd, .id = id(@intCast(index)), .ending = .done, .text = long, .now_ms = two.epoch_ms };
         try std.testing.expectEqual(.saved, try contract.wait(storage.save_step(record.lease(), step)));
     }
-    const later: hormiga.storage.Look = .{ .known = look.known, .now_ms = look.lease_until_ms, .lease_until_ms = look.lease_until_ms + 100 };
-    try std.testing.expectEqual(.taken, try contract.wait(storage.take(later, &record)));
+    const later: hormiga.storage.ClaimRequest = .{ .known = request.known, .now_ms = request.lease_until_ms, .lease_until_ms = request.lease_until_ms + 100 };
+    try std.testing.expectEqual(.claimed, try contract.wait(storage.claim(later, &record)));
     try std.testing.expectEqual(hormiga.limits.steps_max, record.step_count);
     try std.testing.expectEqualStrings(long, record.input.slice());
     for (record.steps[0..record.step_count]) |*step| {
@@ -208,5 +208,5 @@ test "a wrong secret is refused" {
     contract.storage = &refused;
     try std.testing.expectError(error.StoreRefused, contract.start(kind, 1));
     try std.testing.expectError(error.StoreRefused, contract.status(.nil));
-    try std.testing.expectError(error.StoreRefused, contract.take(10, &record));
+    try std.testing.expectError(error.StoreRefused, contract.claim(10, &record));
 }

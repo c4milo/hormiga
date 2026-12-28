@@ -20,8 +20,8 @@ pub const Event = struct {
     late_ms: u64 = 0,
 
     pub const Name = enum {
-        /// This process took the workflow.
-        taken,
+        /// This process claimed the workflow.
+        claimed,
         step_done,
         step_refused,
         /// The workflow waits, and then goes on. `error_name` says why.
@@ -32,11 +32,11 @@ pub const Event = struct {
         stuck,
         done,
         refused,
-        /// Another process took the workflow, because this one kept no lease.
+        /// This process lost its lease. Another process can have the workflow.
         lost,
         /// A call of the storage failed. The engine tries again, or leaves the workflow until its lease ends.
         storage_failed,
-        /// No process takes the workflow. Often no running program has its kind or its version.
+        /// No process claims the workflow. Often no running program has its kind or its version.
         abandoned,
     };
 };

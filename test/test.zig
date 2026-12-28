@@ -5,5 +5,5 @@ test {
     _ = @import("slow_storage_test.zig");
     _ = @import("storage_test.zig");
     _ = @import("status_test.zig");
-    _ = @import("look_test.zig");
+    _ = @import("storage_poll_test.zig");
 }

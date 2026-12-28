@@ -1,4 +1,4 @@
-//! The looks through the unfinished workflows. A look lists their marks, and reads the object of each one.
+//! The scan of the unfinished workflows. It lists their marks, and reads the object of each one.
 const std = @import("std");
 const hormiga = @import("hormiga");
 const limits = @import("limits.zig");
@@ -12,222 +12,222 @@ const Head = document_module.Head;
 const Name = keys.Name;
 const storage = hormiga.storage;
 
-/// One pass through all marks, in the order of their keys. It starts after the last mark that a look read. After the last
+/// One pass through all marks, in the order of their keys. It starts after the last mark that a claim read. After the last
 /// mark it goes on with the first one, and it ends where it started. So a workflow that is often due does not hold up the
-/// others. A round can take several looks, so the storage keeps it.
-pub const Round = struct {
+/// others. A scan can take several claims, so the storage keeps it.
+pub const Scan = struct {
     /// The next mark comes after this key. Empty for the first mark.
     after: keys.Key = .{},
-    /// Where the round started.
+    /// Where the scan started.
     first: keys.Key = .{},
     is_past_end: bool = false,
-    /// The earliest time at which a workflow of this round is due.
+    /// The earliest time at which a workflow of this scan is due.
     next_due_ms: ?u64 = null,
-    /// The last error of a workflow that a look went past. It comes at the end of a round that finds nothing due, so
+    /// The last error of a workflow that a claim skipped. It comes at the end of a scan that finds nothing due, so
     /// that it does not hold up the other workflows.
     failure: ?Error = null,
 
-    /// Makes the round go through each mark again, from where it is.
-    fn restart(round: *Round) void {
-        round.* = .{ .after = round.after, .first = round.after, .failure = round.failure };
+    /// Makes the scan go through each mark again, from where it is.
+    fn restart(scan: *Scan) void {
+        scan.* = .{ .after = scan.after, .first = scan.after, .failure = scan.failure };
     }
 
-    fn is_over_at(round: *const Round, key: []const u8) bool {
-        return round.is_past_end and std.mem.lessThan(u8, round.first.slice(), key);
+    fn is_over_at(scan: *const Scan, key: []const u8) bool {
+        return scan.is_past_end and std.mem.lessThan(u8, scan.first.slice(), key);
     }
 };
 
-/// Takes the first workflow that is due.
-pub const Take = struct {
-    pub const Answer = storage.Taken;
+/// Claims the first workflow that is due.
+pub const Claim = struct {
+    pub const Answer = storage.Claimed;
 
-    look: storage.Look,
+    request: storage.ClaimRequest,
     record: *storage.Record,
     write_id: hormiga.Uuid,
-    round: *Round,
+    scan: *Scan,
     requests: u32 = 0,
-    /// The workflow that the look reads or writes now.
+    /// The workflow that the claim reads or writes now.
     name: Name = undefined,
     tries: u32 = 0,
     sent: enum { list, get, put, delete_mark } = .list,
 
-    pub fn begin(take: *Take, exchange: *Exchange) void {
-        if (!take.look.is_continued) take.round.restart();
-        take.list(exchange);
+    pub fn begin(claim: *Claim, exchange: *Exchange) void {
+        if (!claim.request.resume_scan) claim.scan.restart();
+        claim.list(exchange);
     }
 
-    pub fn go_on(take: *Take, exchange: *Exchange, answer: exchange_module.Answer) Error!?Answer {
-        switch (take.sent) {
+    pub fn go_on(claim: *Claim, exchange: *Exchange, answer: exchange_module.Answer) Error!?Answer {
+        switch (claim.sent) {
             .list => {
                 try check_list(answer);
                 try exchange.read_page();
-                return take.next(exchange);
+                return claim.next(exchange);
             },
             .get => return switch (answer) {
-                .done => take.examine(exchange),
+                .done => claim.examine(exchange),
                 // Its start is between its two writes, or ended there.
-                .absent => take.next(exchange),
-                .unavailable => take.fail(),
-                .malformed => take.go_past(exchange, error.Malformed),
-                .conflict, .refused => take.put_off(exchange),
+                .absent => claim.next(exchange),
+                .unavailable => claim.fail(),
+                .malformed => claim.skip(exchange, error.Malformed),
+                .conflict, .refused => claim.put_off(exchange),
             },
             .put => switch (answer) {
-                .done => return take.taken(),
-                .refused => return take.put_off(exchange),
+                .done => return claim.finish_claimed(),
+                .refused => return claim.put_off(exchange),
                 // Another process was first, or this one was and its answer is lost. Read the object again to know which.
                 .absent, .conflict, .unavailable, .malformed => {
-                    exchange_module.count_try(&take.tries) catch return take.fail();
-                    take.get(exchange);
+                    exchange_module.count_try(&claim.tries) catch return claim.fail();
+                    claim.get(exchange);
                     return null;
                 },
             },
-            // A mark that stays costs a read in each round, so report it.
-            .delete_mark => return if (answer == .refused) take.go_past(exchange, error.StoreRefused) else take.next(exchange),
+            // A mark that stays costs a read in each scan, so report it.
+            .delete_mark => return if (answer == .refused) claim.skip(exchange, error.StoreRefused) else claim.next(exchange),
         }
     }
 
-    fn list(take: *Take, exchange: *Exchange) void {
-        take.sent = .list;
-        take.requests += 1;
-        exchange.list(take.round.after.slice(), take.look.now_ms);
+    fn list(claim: *Claim, exchange: *Exchange) void {
+        claim.sent = .list;
+        claim.requests += 1;
+        exchange.list(claim.scan.after.slice(), claim.request.now_ms);
     }
 
-    fn get(take: *Take, exchange: *Exchange) void {
-        take.sent = .get;
-        take.requests += 1;
-        exchange.get(&take.name, take.look.now_ms);
+    fn get(claim: *Claim, exchange: *Exchange) void {
+        claim.sent = .get;
+        claim.requests += 1;
+        exchange.get(&claim.name, claim.request.now_ms);
     }
 
-    /// The round is past this workflow, which can be due, so the next look must see it again.
-    fn fail(take: *Take) Error {
-        take.round.restart();
+    /// The scan has passed this workflow, which can be due, so the next claim must read it again.
+    fn fail(claim: *Claim) Error {
+        claim.scan.restart();
         return error.StoreUnavailable;
     }
 
     /// The workflow can be due, but the store refused a request for it. That can end without a change to the workflow.
-    fn put_off(take: *Take, exchange: *Exchange) Error!?Answer {
-        take.note_due(take.look.now_ms + limits.refused_retry_ms);
-        return take.go_past(exchange, error.StoreRefused);
+    fn put_off(claim: *Claim, exchange: *Exchange) Error!?Answer {
+        claim.note_due(claim.request.now_ms + limits.refused_retry_ms);
+        return claim.skip(exchange, error.StoreRefused);
     }
 
-    fn note_due(take: *Take, due_ms: u64) void {
-        take.round.next_due_ms = @min(take.round.next_due_ms orelse due_ms, due_ms);
+    fn note_due(claim: *Claim, due_ms: u64) void {
+        claim.scan.next_due_ms = @min(claim.scan.next_due_ms orelse due_ms, due_ms);
     }
 
-    fn go_past(take: *Take, exchange: *Exchange, failure: Error) Error!?Answer {
-        take.round.failure = failure;
-        return take.next(exchange);
+    fn skip(claim: *Claim, exchange: *Exchange, failure: Error) Error!?Answer {
+        claim.scan.failure = failure;
+        return claim.next(exchange);
     }
 
     /// Goes to the next mark of a kind that this process knows.
-    fn next(take: *Take, exchange: *Exchange) Error!?Answer {
-        const round = take.round;
+    fn next(claim: *Claim, exchange: *Exchange) Error!?Answer {
+        const scan = claim.scan;
         for (0..limits.page_keys_max) |_| {
-            if (take.requests >= limits.take_requests_max) return take.look_again();
+            if (claim.requests >= limits.claim_requests_max) return claim.claim_again();
             const name = exchange.page.next() orelse break;
             var buffer: keys.Buffer = undefined;
             const key = keys.unfinished(&buffer, exchange.store.prefix, name);
-            if (round.is_over_at(key)) return try take.end_round();
-            round.after.set(key);
-            if (!take.is_known(name.kind.slice(), null)) continue;
-            take.name = name.*;
-            take.tries = 0;
-            take.get(exchange);
+            if (scan.is_over_at(key)) return try claim.end_scan();
+            scan.after.set(key);
+            if (!claim.is_known(name.kind.slice(), null)) continue;
+            claim.name = name.*;
+            claim.tries = 0;
+            claim.get(exchange);
             return null;
         }
-        return take.next_page(exchange);
+        return claim.next_page(exchange);
     }
 
-    fn next_page(take: *Take, exchange: *Exchange) Error!?Answer {
-        const round = take.round;
+    fn next_page(claim: *Claim, exchange: *Exchange) Error!?Answer {
+        const scan = claim.scan;
         if (exchange.page.has_more) {
-            round.after = exchange.page.last;
+            scan.after = exchange.page.last;
         } else {
-            if (round.is_past_end or round.first.len == 0) return try take.end_round();
-            round.is_past_end = true;
-            round.after.set("");
+            if (scan.is_past_end or scan.first.len == 0) return try claim.end_scan();
+            scan.is_past_end = true;
+            scan.after.set("");
         }
-        if (take.requests >= limits.take_requests_max) return take.look_again();
-        take.list(exchange);
+        if (claim.requests >= limits.claim_requests_max) return claim.claim_again();
+        claim.list(exchange);
         return null;
     }
 
-    fn look_again(take: *const Take) Answer {
-        return .{ .nothing = take.look.now_ms };
+    fn claim_again(claim: *const Claim) Answer {
+        return .{ .none_due = claim.request.now_ms };
     }
 
-    /// Nothing was due, so the next round can start at the first mark. That takes one listing, and another start takes two.
-    fn end_round(take: *Take) Error!Answer {
-        if (take.round.failure) |failure| {
-            // The round stays at its end, so the look after the error ends it with one listing.
-            take.round.failure = null;
+    /// Nothing was due, so the next scan can start at the first mark. That takes one listing, and another start takes two.
+    fn end_scan(claim: *Claim) Error!Answer {
+        if (claim.scan.failure) |failure| {
+            // The scan stays at its end, so the claim after the error ends it with one listing.
+            claim.scan.failure = null;
             return failure;
         }
-        const due_ms = take.round.next_due_ms;
-        take.round.* = .{};
-        return .{ .nothing = due_ms };
+        const due_ms = claim.scan.next_due_ms;
+        claim.scan.* = .{};
+        return .{ .none_due = due_ms };
     }
 
     /// Without a version, whether this process knows any version of the kind.
-    fn is_known(take: *const Take, kind: []const u8, version: ?u32) bool {
-        for (take.look.known) |known| {
+    fn is_known(claim: *const Claim, kind: []const u8, version: ?u32) bool {
+        for (claim.request.known) |known| {
             if (std.mem.eql(u8, known.kind, kind) and known.version == (version orelse known.version)) return true;
         }
         return false;
     }
 
-    /// Takes the workflow whose object the store gave, or goes on to the next one.
-    fn examine(take: *Take, exchange: *Exchange) Error!?Answer {
-        const found = take.read(exchange) catch |err| return take.go_past(exchange, err);
+    /// Claims the workflow whose object the store gave, or goes on to the next one.
+    fn examine(claim: *Claim, exchange: *Exchange) Error!?Answer {
+        const found = claim.read(exchange) catch |err| return claim.skip(exchange, err);
         switch (found) {
-            .ours => return take.taken(),
-            .ended => return take.delete_mark(exchange),
-            .other => return take.next(exchange),
+            .ours => return claim.finish_claimed(),
+            .ended => return claim.delete_mark(exchange),
+            .other => return claim.next(exchange),
             .due => {},
         }
-        take.sent = .put;
-        take.requests += 1;
-        exchange.put(&take.name, .unchanged, take.look.now_ms);
+        claim.sent = .put;
+        claim.requests += 1;
+        exchange.put(&claim.name, .unchanged, claim.request.now_ms);
         return null;
     }
 
     /// Reads the object. If its workflow is due, writes the record and the new object.
-    fn read(take: *Take, exchange: *Exchange) Error!enum { ours, ended, other, due } {
+    fn read(claim: *Claim, exchange: *Exchange) Error!enum { ours, ended, other, due } {
         const features = exchange.store.features();
         const document = &exchange.document;
         var strings: document_module.Strings = undefined;
         var head = try exchange.read_head(&strings);
-        const write_id = take.write_id.write_text();
+        const write_id = claim.write_id.write_text();
         const is_ours = std.mem.eql(u8, head.write_id, &write_id);
         if (!is_ours) {
             if (head.ending != null) return .ended;
-            if (!take.is_known(take.name.kind.slice(), head.version)) return .other;
-            if (head.due_ms > take.look.now_ms) {
-                take.note_due(head.due_ms);
+            if (!claim.is_known(claim.name.kind.slice(), head.version)) return .other;
+            if (head.due_ms > claim.request.now_ms) {
+                claim.note_due(head.due_ms);
                 return .other;
             }
             head.fence += 1;
         }
-        // The steps are read before the write, so a workflow that hormiga cannot read is not taken.
-        try write_record(take.record, &take.name, &head, document.steps(features));
+        // The steps are read before the write, so a workflow that hormiga cannot read is not claimed.
+        try write_record(claim.record, &claim.name, &head, document.steps(features));
         if (is_ours) return .ours;
         if (!exchange.keep_entity_tag()) return error.StoreRefused;
-        head.due_ms = take.look.lease_until_ms;
+        head.due_ms = claim.request.lease_until_ms;
         head.write_id = &write_id;
         try exchange_module.check_write(document.write_head(&head, features));
         return .due;
     }
 
-    fn delete_mark(take: *Take, exchange: *Exchange) ?Answer {
-        take.sent = .delete_mark;
-        take.requests += 1;
-        exchange.delete_mark(&take.name, take.look.now_ms);
+    fn delete_mark(claim: *Claim, exchange: *Exchange) ?Answer {
+        claim.sent = .delete_mark;
+        claim.requests += 1;
+        exchange.delete_mark(&claim.name, claim.request.now_ms);
         return null;
     }
 
-    fn taken(take: *Take) Answer {
-        take.round.restart();
-        return .taken;
+    fn finish_claimed(claim: *Claim) Answer {
+        claim.scan.restart();
+        return .claimed;
     }
 };
 
@@ -301,7 +301,7 @@ pub const FindAbandoned = struct {
 
     fn examine(find: *FindAbandoned, exchange: *Exchange) void {
         var strings: document_module.Strings = undefined;
-        // `take` reports an object that hormiga cannot read.
+        // `claim` reports an object that hormiga cannot read.
         const head = exchange.read_head(&strings) catch return;
         if (head.ending != null or head.due_ms >= find.due_before_ms) return;
         if (find.oldest) |*oldest| if (oldest.due_ms <= head.due_ms) return;

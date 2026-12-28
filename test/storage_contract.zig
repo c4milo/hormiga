@@ -10,8 +10,8 @@ pub const kind = "ship order";
 const id_other = hormiga.Uuid.parse("0195d2c8-7a10-7c3e-9b1f-3f6a52d0c001") catch unreachable;
 /// The requests of one call are far fewer.
 const polls_max = 2_000;
-/// The looks of one round are far fewer.
-const looks_max = 100;
+/// The claims of one scan are far fewer.
+const claims_max = 100;
 const known = [_]storage.Known{.{ .kind = kind, .version = 1 }};
 
 pub fn Contract(comptime Storage: type) type {
@@ -36,20 +36,20 @@ pub fn Contract(comptime Storage: type) type {
             return self.wait(self.storage.start(.{ .kind = name, .id = .nil, .version = version, .input = "{}", .now_ms = self.epoch_ms + 10 }));
         }
 
-        /// Looks until the storage has seen each workflow, as the engine does.
-        pub fn take(self: Self, now_ms: u64, record: *storage.Record) !storage.Taken {
-            for (0..looks_max) |index| {
-                const taken = try self.look(now_ms, record, index > 0);
-                if (!std.meta.eql(taken, .{ .nothing = now_ms })) return taken;
+        /// Claims until the storage has seen each workflow, as the engine does.
+        pub fn claim(self: Self, now_ms: u64, record: *storage.Record) !storage.Claimed {
+            for (0..claims_max) |index| {
+                const claimed = try self.claim_once(now_ms, record, index > 0);
+                if (!std.meta.eql(claimed, .{ .none_due = now_ms })) return claimed;
             }
             return error.NeverEnds;
         }
 
-        /// One look, which may not have seen each workflow.
-        pub fn look(self: Self, now_ms: u64, record: *storage.Record, is_continued: bool) !storage.Taken {
+        /// One claim, which may not have seen each workflow.
+        pub fn claim_once(self: Self, now_ms: u64, record: *storage.Record, resume_scan: bool) !storage.Claimed {
             const at_ms = self.epoch_ms + now_ms;
-            const taken = try self.wait(self.storage.take(.{ .known = &known, .now_ms = at_ms, .lease_until_ms = at_ms + 100, .is_continued = is_continued }, record));
-            return since(taken, self.epoch_ms);
+            const claimed = try self.wait(self.storage.claim(.{ .known = &known, .now_ms = at_ms, .lease_until_ms = at_ms + 100, .resume_scan = resume_scan }, record));
+            return since(claimed, self.epoch_ms);
         }
 
         pub fn save(self: Self, lease: storage.Lease, id: ?hormiga.Uuid, text: []const u8) !storage.Saved {
@@ -96,24 +96,24 @@ pub fn race(comptime Answer: type, calls: anytype, settle: *const fn () anyerror
 pub fn check_contract(comptime Storage: type, contract: Contract(Storage)) !void {
     const records = try gpa.create([2]storage.Record);
     defer gpa.destroy(records);
-    try std.testing.expectEqual(.absent, try contract.status(.nil));
+    try std.testing.expectEqual(.not_found, try contract.status(.nil));
     try std.testing.expectEqual(.started, try contract.start(kind, 1));
-    try std.testing.expectEqual(.unfinished, try contract.status(.nil));
+    try std.testing.expectEqual(.running, try contract.status(.nil));
     try std.testing.expectEqual(.exists, try contract.start(kind, 2));
     try std.testing.expectEqual(.started, try contract.start("another kind", 1));
 
-    try std.testing.expectEqual(storage.Taken{ .nothing = 10 }, try contract.take(9, &records[0]));
-    try std.testing.expectEqual(.taken, try contract.take(10, &records[0]));
-    try std.testing.expectEqual(storage.Taken{ .nothing = 110 }, try contract.take(109, &records[1]));
-    try std.testing.expectEqual(.taken, try contract.take(110, &records[1]));
+    try std.testing.expectEqual(storage.Claimed{ .none_due = 10 }, try contract.claim(9, &records[0]));
+    try std.testing.expectEqual(.claimed, try contract.claim(10, &records[0]));
+    try std.testing.expectEqual(storage.Claimed{ .none_due = 110 }, try contract.claim(109, &records[1]));
+    try std.testing.expectEqual(.claimed, try contract.claim(110, &records[1]));
     try std.testing.expectEqual(records[0].fence + 1, records[1].fence);
     try check_old_fence(Storage, contract, records[0].lease());
     try check_new_fence(Storage, contract, &records[1], &records[0]);
 }
 
-fn since(taken: storage.Taken, epoch_ms: u64) storage.Taken {
-    if (taken == .taken) return .taken;
-    return .{ .nothing = if (taken.nothing) |next_ms| next_ms - epoch_ms else null };
+fn since(claimed: storage.Claimed, epoch_ms: u64) storage.Claimed {
+    if (claimed == .claimed) return .claimed;
+    return .{ .none_due = if (claimed.none_due) |next_ms| next_ms - epoch_ms else null };
 }
 
 fn settle_nothing() anyerror!void {}
@@ -127,7 +127,7 @@ fn check_old_fence(comptime Storage: type, contract: Contract(Storage), old: sto
 
 fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *storage.Record, next: *storage.Record) !void {
     try std.testing.expectEqual(.held, try contract.retry(held.lease(), 200));
-    try std.testing.expectEqual(.taken, try contract.take(200, held));
+    try std.testing.expectEqual(.claimed, try contract.claim(200, held));
     try std.testing.expectEqual(3, held.waits);
     try std.testing.expectEqual(2, held.attempts);
     try std.testing.expectEqualStrings("NoAnswer", held.last_error.slice());
@@ -136,19 +136,19 @@ fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *s
     try std.testing.expectEqual(.exists, try contract.save(held.lease(), null, "Three"));
     try std.testing.expectEqual(.saved, try contract.save(held.lease(), .nil, "Four"));
     try std.testing.expectEqual(.held, try contract.renew(held.lease(), 400));
-    try std.testing.expectEqual(storage.Taken{ .nothing = 400 }, try contract.take(399, next));
-    try std.testing.expectEqual(.taken, try contract.take(400, next));
+    try std.testing.expectEqual(storage.Claimed{ .none_due = 400 }, try contract.claim(399, next));
+    try std.testing.expectEqual(.claimed, try contract.claim(400, next));
     try check_steps(next, contract.epoch_ms);
 
     const lease = next.lease();
-    try std.testing.expectEqual(.unfinished, try contract.status(.nil));
+    try std.testing.expectEqual(.running, try contract.status(.nil));
     try std.testing.expectEqual(.held, try contract.end(lease));
     try std.testing.expectEqual(.lost, try contract.end(lease));
     const status = try contract.status(.nil);
     try std.testing.expectEqual(.done, status.ended.ending);
     try std.testing.expectEqualStrings("null", status.ended.text.slice());
-    try std.testing.expectEqual(.absent, try contract.status(id_other));
-    try std.testing.expectEqual(storage.Taken{ .nothing = null }, try contract.take(9_999, held));
+    try std.testing.expectEqual(.not_found, try contract.status(id_other));
+    try std.testing.expectEqual(storage.Claimed{ .none_due = null }, try contract.claim(9_999, held));
     const abandoned = (try contract.find_abandoned(11)).?;
     try std.testing.expectEqualStrings("another kind", abandoned.kind.slice());
     try std.testing.expectEqual(null, try contract.find_abandoned(10));

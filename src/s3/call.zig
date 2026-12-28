@@ -4,7 +4,7 @@ const std = @import("std");
 const hormiga = @import("hormiga");
 const limits = @import("limits.zig");
 const exchange_module = @import("exchange.zig");
-const Round = @import("look.zig").Round;
+const Scan = @import("scan.zig").Scan;
 
 const Error = exchange_module.Error;
 const Exchange = exchange_module.Exchange;
@@ -15,13 +15,13 @@ pub const Shared = struct {
     exchanges: []Exchange,
     seed: u64,
     writes: u64 = 0,
-    round: Round = .{},
+    scan: Scan = .{},
 
     /// Null while each exchange has a call. No call waits for a second exchange while it holds one, so each comes free.
     fn acquire(shared: *Shared) ?*Exchange {
         for (shared.exchanges) |*exchange| {
-            if (exchange.is_taken) continue;
-            exchange.is_taken = true;
+            if (exchange.is_acquired) continue;
+            exchange.is_acquired = true;
             exchange.store = &shared.store;
             return exchange;
         }
@@ -29,7 +29,7 @@ pub const Shared = struct {
     }
 
     /// An ID that no other write has, when each process has a seed of its own. If two writes had the same one, two
-    /// processes could each believe that they took a workflow.
+    /// processes could each believe that they claimed a workflow.
     pub fn next_write_id(shared: *Shared) hormiga.Uuid {
         shared.writes += 1;
         var id: hormiga.Uuid = undefined;
@@ -67,7 +67,7 @@ pub fn Call(comptime Work: type) type {
         }
 
         fn end(call: *Self, result: WaitResult) WaitResult {
-            call.exchange.?.is_taken = false;
+            call.exchange.?.is_acquired = false;
             call.exchange = null;
             return result;
         }

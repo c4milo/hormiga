@@ -8,8 +8,9 @@ const value = @import("value.zig");
 pub fn Status(comptime Workflow: type) type {
     return union(enum) {
         /// No workflow has this kind and ID.
-        absent,
-        unfinished,
+        not_found,
+        /// It has not ended. It can wait for a new try, or for a process to claim it.
+        running,
         done: Workflow.Result,
         /// The final error that ended it.
         refused: Workflow.Run.Refusal,
@@ -29,8 +30,8 @@ pub fn FindStatus(comptime Storage: type, comptime Workflow: type) type {
             const answer = pending.call.wait_poll() orelse return null;
             const found = answer catch |err| return err;
             return switch (found) {
-                .absent => .absent,
-                .unfinished => .unfinished,
+                .not_found => .not_found,
+                .running => .running,
                 .ended => |*outcome| read(Workflow, outcome, pending.strings, pending.features),
             };
         }

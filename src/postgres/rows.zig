@@ -13,7 +13,7 @@ pub const Error = error{Malformed};
 
 const microseconds_per_ms = 1_000;
 
-/// A workflow as `take` finds it. Its steps come from another statement.
+/// A workflow as `claim` finds it. Its steps come from another statement.
 pub const Head = struct {
     kind: storage.Kind,
     id: hormiga.Uuid,
@@ -25,7 +25,7 @@ pub const Head = struct {
     last_step_ms: u64,
     last_error: storage.ErrorName,
 
-    pub fn from(row: *const statements.TakeWorkflow.Row) Error!Head {
+    pub fn from(row: *const statements.ClaimWorkflow.Row) Error!Head {
         return .{
             .kind = storage.Kind.from(row.kind) orelse return error.Malformed,
             .id = uuid_from(row.id),
@@ -56,7 +56,7 @@ pub fn step(row: *const statements.ListSteps.Row) Error!storage.StepRecord {
 }
 
 pub fn status(row: *const statements.FindStatus.Row) Error!storage.Status {
-    return if (row.is_ended) .{ .ended = try outcome_from(row.result, row.refusal) } else .unfinished;
+    return if (row.is_ended) .{ .ended = try outcome_from(row.result, row.refusal) } else .running;
 }
 
 fn outcome_from(result: ?trompa.Json, refusal: ?[]const u8) Error!storage.Outcome {

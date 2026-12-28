@@ -1,5 +1,5 @@
 -- $1 the kinds and $2 the versions that the process can run, $3 the time now, $4 the end of the lease.
--- The workflow that has been due for the longest time. A row that another process is about to take or to
+-- The workflow that has been due for the longest time. A row that another process is about to claim or to
 -- change is locked, and this statement skips it.
 WITH first_due AS (
   SELECT kind, id

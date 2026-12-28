@@ -17,8 +17,8 @@ pub const StartWorkflow = Statement(
     struct { kind: []const u8, id: Uuid, version: i64, input: Json, now: Timestamp },
     Touched,
 );
-pub const TakeWorkflow = Statement(
-    "take_workflow",
+pub const ClaimWorkflow = Statement(
+    "claim_workflow",
     struct { kinds: []const []const u8, versions: []const i64, now: Timestamp, lease_until: Timestamp },
     struct { kind: []const u8, id: Uuid, version: i64, fence: i64, input: Json, waits: i64, attempts: i64, last_step: Timestamp, last_error: []const u8 },
 );
@@ -65,8 +65,8 @@ pub const FindStatus = Statement(
 );
 
 pub const all = [_]type{
-    StartWorkflow, TakeWorkflow, ListSteps,   FindNextDue,           SaveStep,
-    RetryWorkflow, RenewLease,   EndWorkflow, FindAbandonedWorkflow, FindStatus,
+    StartWorkflow, ClaimWorkflow, ListSteps,   FindNextDue,           SaveStep,
+    RetryWorkflow, RenewLease,    EndWorkflow, FindAbandonedWorkflow, FindStatus,
 };
 
 /// The statement of the file `file_name` in `sql/`.

@@ -20,6 +20,6 @@ test "a full storage says so" {
     defer gpa.destroy(record);
     _ = try contract.start(storage_contract.kind, 1);
     try std.testing.expectError(error.NoSpaceLeft, contract.start("another kind", 1));
-    _ = try contract.take(10, record);
+    _ = try contract.claim(10, record);
     try std.testing.expectError(error.NoSpaceLeft, contract.save(record.lease(), null, "One"));
 }

@@ -29,7 +29,7 @@ pub const gpa = std.testing.allocator;
 /// More rounds than any workflow of a test takes.
 const rounds_max = 10_000;
 
-/// What a workflow looks like from outside.
+/// A workflow as the storage has it.
 pub const Saved = struct {
     input: hormiga.storage.Json,
     ending: ?hormiga.storage.Ending,
@@ -42,7 +42,7 @@ pub const Saved = struct {
     has_refusal: bool,
 };
 
-/// The storage in memory, and how a test looks into it.
+/// The storage in memory, and how a test reads it.
 pub const MemoryBacking = struct {
     pub const Inner = hormiga.Memory;
 
