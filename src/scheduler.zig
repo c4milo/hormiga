@@ -41,6 +41,7 @@ pub const Scheduler = struct {
         scheduler.poll_abandoned(now_ms);
         const can_take = !scheduler.shared.stopping and !scheduler.take.is_busy and scheduler.free_execution() != null;
         if (can_take) next_ms = @min(next_ms, scheduler.look_at_ms);
+        if (!scheduler.shared.stopping and !scheduler.find_abandoned.is_busy) next_ms = @min(next_ms, scheduler.abandoned_look_at_ms.?);
         return @max(next_ms, now_ms);
     }
 
@@ -63,7 +64,8 @@ pub const Scheduler = struct {
             if (!scheduler.take.is_busy and !scheduler.begin_take(now_ms)) return;
             const answer = scheduler.take.poll() orelse return;
             const taken = answer catch |err| {
-                scheduler.look_by(now_ms + scheduler.look_ms);
+                // The next due time is not known now, so a long `look_ms` could make a workflow late.
+                scheduler.look_by(now_ms + @min(scheduler.look_ms, limits.look_ms));
                 return scheduler.emit_failure(err);
             };
             switch (taken) {
@@ -106,7 +108,9 @@ pub const Scheduler = struct {
 
     fn poll_abandoned(scheduler: *Scheduler, now_ms: u64) void {
         if (!scheduler.find_abandoned.is_busy and !scheduler.begin_abandoned(now_ms)) return;
+        if (scheduler.shared.stopping) scheduler.find_abandoned.stop();
         const answer = scheduler.find_abandoned.poll() orelse return;
+        if (scheduler.shared.stopping) return;
         const found = answer catch |err| return scheduler.emit_failure(err);
         const workflow = found orelse return;
         scheduler.shared.listener.emit(.{

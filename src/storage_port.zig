@@ -10,12 +10,23 @@ pub fn Port(comptime Request: type, comptime Answer: type) type {
         memory: *anyopaque,
         begin_call: *const fn (memory: *anyopaque, request: Request) void,
         poll_call: *const fn (memory: *anyopaque) ?anyerror!Answer,
+        /// Null for a call that ends soon by itself.
+        stop_call: ?*const fn (memory: *anyopaque) void = null,
         is_busy: bool = false,
+        is_stopping: bool = false,
 
         pub fn begin(port: *Self, request: Request) void {
             std.debug.assert(!port.is_busy);
             port.begin_call(port.memory, request);
             port.is_busy = true;
+            port.is_stopping = false;
+        }
+
+        /// Asks the call to end early. Poll on until it gives an answer.
+        pub fn stop(port: *Self) void {
+            if (!port.is_busy or port.is_stopping) return;
+            port.stop_call.?(port.memory);
+            port.is_stopping = true;
         }
 
         pub fn poll(port: *Self) ?anyerror!Answer {
@@ -51,7 +62,7 @@ pub fn Call(comptime Storage: type, comptime name: []const u8, comptime Request:
         pending: storage.Pending(Storage, name) = undefined,
 
         pub fn port(self: *Self) Port(Request, Answer) {
-            return .{ .memory = self, .begin_call = begin, .poll_call = poll };
+            return .{ .memory = self, .begin_call = begin, .poll_call = poll, .stop_call = stop };
         }
 
         fn begin(memory: *anyopaque, request: Request) void {
@@ -62,6 +73,11 @@ pub fn Call(comptime Storage: type, comptime name: []const u8, comptime Request:
         fn poll(memory: *anyopaque) ?anyerror!Answer {
             const self: *Self = @ptrCast(@alignCast(memory));
             return self.pending.wait_poll() orelse return null;
+        }
+
+        fn stop(memory: *anyopaque) void {
+            const self: *Self = @ptrCast(@alignCast(memory));
+            self.pending.wait_stop();
         }
     };
 }

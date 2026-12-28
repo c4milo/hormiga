@@ -153,8 +153,8 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
         };
 
         /// Reads whether a workflow has ended, and with what. It is a thing to wait for, and does nothing until its
-        /// first poll. It reads the result as the type that `Workflow` gives. The strings of the result lie in
-        /// `strings`.
+        /// first poll. It reads the result as the type that `Workflow` gives, whatever the version that saved it, and
+        /// gives `error.SavedValueUnreadable` if that does not fit. The strings of the result lie in `strings`.
         pub fn status(engine: Self, comptime Workflow: type, id: stdx.uuid.Uuid, now_ms: u64, strings: *[limits.json_bytes_max]u8) status_module.FindStatus(Storage, Workflow) {
             return .{
                 .call = engine.home.storage.find_status(.{ .kind = Workflow.kind, .id = id, .now_ms = now_ms }),
