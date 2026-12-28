@@ -26,8 +26,8 @@ pub fn add(b: *std.Build, step: *std.Build.Step, options: Options) void {
     const system = create(b, options, b.path("test/test.zig"));
     system.addImport("world", world);
     system.addImport("workflows", workflows);
-    if (options.postgres) |postgres| add_postgres(b, step, options, .{ .postgres = postgres, .world = world, .workflows = workflows }, filters);
-    if (options.s3) |s3| add_s3(b, step, options, .{ .s3 = s3, .world = world, .workflows = workflows }, filters);
+    if (options.postgres) |postgres| add_postgres(b, step, options, .{ .storage = postgres, .world = world, .workflows = workflows }, filters);
+    if (options.s3) |s3| add_s3(b, step, options, .{ .storage = s3, .world = world, .workflows = workflows }, filters);
     const program = b.addTest(.{ .name = "test", .root_module = system, .filters = filters });
     step.dependOn(&b.addRunArtifact(program).step);
 }
@@ -38,11 +38,12 @@ fn create(b: *std.Build, options: Options, root: std.Build.LazyPath) *std.Build.
     return module;
 }
 
-const PostgresModules = struct { postgres: *std.Build.Module, world: *std.Build.Module, workflows: *std.Build.Module };
+/// What the tests of a storage import.
+const StorageModules = struct { storage: *std.Build.Module, world: *std.Build.Module, workflows: *std.Build.Module };
 
 /// `test` runs the tests that need no server, and compiles the others. `test-postgres` runs those.
-fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules: PostgresModules, filters: []const []const u8) void {
-    const units = b.addTest(.{ .name = "postgres", .root_module = modules.postgres, .filters = filters });
+fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules: StorageModules, filters: []const []const u8) void {
+    const units = b.addTest(.{ .name = "postgres", .root_module = modules.storage, .filters = filters });
     step.dependOn(&b.addRunArtifact(units).step);
 
     const socket = b.option([]const u8, "postgres-socket", "The directory of the Unix socket of a server, for test-postgres");
@@ -51,7 +52,7 @@ fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules:
     const system = create(b, options, b.path("test/postgres_test.zig"));
     system.addImport("world", modules.world);
     system.addImport("workflows", modules.workflows);
-    system.addImport("hormiga_postgres", modules.postgres);
+    system.addImport("hormiga_postgres", modules.storage);
     system.addOptions("settings", settings);
     postgres_build.import_trompa(b, system);
     const program = b.addTest(.{ .name = "postgres-server", .root_module = system, .filters = filters });
@@ -61,11 +62,9 @@ fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules:
     server_step.dependOn(if (socket != null) run else &b.addFail("test/postgres.sh starts a server and gives -Dpostgres-socket").step);
 }
 
-const S3Modules = struct { s3: *std.Build.Module, world: *std.Build.Module, workflows: *std.Build.Module };
-
 /// `test` runs the tests with the simulated store, and compiles those that need a server. `test-s3` runs these.
-fn add_s3(b: *std.Build, step: *std.Build.Step, options: Options, modules: S3Modules, filters: []const []const u8) void {
-    const units = b.addTest(.{ .name = "s3", .root_module = modules.s3, .filters = filters });
+fn add_s3(b: *std.Build, step: *std.Build.Step, options: Options, modules: StorageModules, filters: []const []const u8) void {
+    const units = b.addTest(.{ .name = "s3", .root_module = modules.storage, .filters = filters });
     step.dependOn(&b.addRunArtifact(units).step);
 
     const simulated = b.addTest(.{ .name = "s3-simulated", .root_module = create_s3(b, options, modules, "test/s3_test.zig"), .filters = filters });
@@ -84,11 +83,11 @@ fn add_s3(b: *std.Build, step: *std.Build.Step, options: Options, modules: S3Mod
     server_step.dependOn(if (port != null) run else &b.addFail("test/s3.sh starts a server and gives -Ds3-port").step);
 }
 
-fn create_s3(b: *std.Build, options: Options, modules: S3Modules, root: []const u8) *std.Build.Module {
+fn create_s3(b: *std.Build, options: Options, modules: StorageModules, root: []const u8) *std.Build.Module {
     const module = create(b, options, b.path(root));
     module.addImport("world", modules.world);
     module.addImport("workflows", modules.workflows);
-    module.addImport("hormiga_s3", modules.s3);
+    module.addImport("hormiga_s3", modules.storage);
     for ([_][]const u8{ "colibri", "stdx" }) |name| module.addImport(name, b.modules.get(name).?);
     return module;
 }

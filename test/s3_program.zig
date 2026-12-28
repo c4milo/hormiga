@@ -90,7 +90,7 @@ pub const Program = struct {
 
     fn waits(self: *const Program) bool {
         for (self.storages) |held| if (held) |storage| {
-            for (storage.shared.exchanges) |*exchange| if (exchange.state == .waits) return true;
+            for (storage.shared.exchanges) |*exchange| if (exchange.state == .pending) return true;
         };
         return false;
     }
@@ -105,7 +105,7 @@ pub const Program = struct {
         const store = endpoint();
         var signed: colibri.s3.Request = undefined;
         try signed.get(&store, now_ms() / std.time.ms_per_s, key, null);
-        var headers: [16_384]u8 = undefined;
+        var headers: [hormiga_s3.limits.headers_bytes_max]u8 = undefined;
         const request: client.Request = .{ .method = signed.method, .path = signed.target(), .headers = signed.client_headers() };
         var response: client.Response = .{ .headers = .{ .buffer = &headers }, .body = into };
         self.is_read = false;

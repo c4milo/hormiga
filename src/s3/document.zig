@@ -38,6 +38,8 @@ pub const Head = struct {
     outcome: []const u8,
     /// JSON.
     input: []const u8,
+    /// The write ID of the start. No later write changes it.
+    start_id: []const u8,
     /// The ID of the write that made this object. No two writes have the same one, so a process knows its own.
     write_id: []const u8,
 
@@ -61,7 +63,7 @@ const StepLine = struct {
 /// Where the strings of a line lie.
 pub const Strings = [limits.head_bytes_max]u8;
 
-/// The bytes of one object. It has one place in memory.
+/// The bytes of one object. It has about 600 KiB, so do not copy it.
 pub const Document = struct {
     /// A response goes after the first `head_bytes_max` bytes, so that a longer first line has space.
     bytes: [limits.head_bytes_max + limits.object_bytes_max]u8,
@@ -99,7 +101,7 @@ pub const Document = struct {
     /// Replaces the first line. The strings of `head` do not lie in the document.
     pub fn write_head(document: *Document, head: *const Head, features: Features) WriteError!void {
         const line = try encode(Head, head, document.bytes[0 .. limits.head_bytes_max - 1], features);
-        // Each first line that `read_head` gives and that a write puts there starts after `head_bytes_max` or ends there.
+        // The steps never start before `head_bytes_max`, so the longest first line fits in front of them.
         document.start = document.steps_start - line.len - 1;
         @memmove(document.bytes[document.start..][0..line.len], line);
         document.bytes[document.steps_start - 1] = '\n';
@@ -190,6 +192,7 @@ fn test_head(input: []const u8, outcome: []const u8) Head {
         .ending = .refused,
         .outcome = outcome,
         .input = input,
+        .start_id = &comptime hormiga.Uuid.nil.write_text(),
         .write_id = &comptime hormiga.Uuid.nil.write_text(),
     };
 }

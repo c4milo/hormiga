@@ -268,6 +268,8 @@ switch (try await(engine.status(ShipOrder, order_id, now_ms, &strings))) {
 }
 ```
 
+If another version of the workflow saved a result of another type, `status` gives `error.SavedValueUnreadable`.
+
 ### Watch it
 
 `observe` gets these events. Set an alert on `stuck` and `abandoned`.
@@ -397,35 +399,21 @@ try client.init(&.{
 }, &storage);
 ```
 
-Poll the engine after each tick of the reactor. [s3_program.zig](test/s3_program.zig) of the tests has a whole loop.
+Poll the engine after each tick of the reactor. `reactor` and `group` come from `colibri_rotor`, and `crypto` from `stdx`.
+`addresses` holds the addresses of the host, which your program looks up, and `anchors` the root certificates that it
+trusts. [s3_program.zig](test/s3_program.zig) shows how the tests make the reactor and the client, without TLS.
 
-What you must know before you use it:
+The bucket must be there. The access key needs `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the objects, and
+`s3:ListBucket` on the bucket. The seed must be random, and different in each process and at each start: two processes
+with one seed could both take a workflow. Use TLS, because the signature of a request does not cover the content of a
+write. S3 refuses a request whose time is 15 minutes off.
 
-- **The seed** must be random, and different in each process and at each start. Two processes with one seed could both
-  take a workflow.
-- **The store** must refuse a write whose condition (`If-None-Match` or `If-Match`) does not hold, read what was last
-  written, and list keys in order. S3 does all three in a general purpose bucket. A directory bucket does not list in
-  order.
-- **The key** needs `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the objects, and `s3:ListBucket` on the
-  bucket. Without the last one, S3 answers 403 for an object that is not there, and nothing starts.
-- **Use TLS.** The signature of a request does not hold the content of a write.
-- **Keep at most a few hundred unfinished workflows.** Each look reads the object of each one, one after the other, until
-  it finds one that is due. You pay for each request, so a longer `look_ms` in the options of the engine costs less.
-  A workflow then waits longer for its first run.
-- **The clock** must be within 10 minutes of the store's, or it refuses each request.
+The engine reads the unfinished workflows one after the other, so keep to a few hundred of them. You pay for each
+request. An idle engine lists the unfinished workflows at each look, once a second by default. A longer `look_ms` in the
+options of the engine sends fewer requests, but a workflow that another process started then waits longer.
 
-One object holds one workflow: `hormiga/workflows/<kind>/<id>.jsonl`, with a line of JSON for each step. A small mark at
-`hormiga/unfinished/<kind>/<id>` says that it has not ended. `prefix` in the options replaces `hormiga/`. Hormiga
-deletes the mark at the end, and never the workflow. Do not set a lifecycle rule that deletes unfinished ones.
-
-A failed request reaches `observe` as `storage_failed`, with one of these errors:
-
-| Error | Cause |
-| --- | --- |
-| `StoreUnavailable` | No answer came, or the store is busy. It passes without your help |
-| `StoreRefused` | The store refused the request. Often the bucket is not there, the key may not use it, or the clock is wrong |
-| `Malformed` | A person changed an object to something that Hormiga cannot read |
-| `TextNotUtf8` | A kind, a step name or an error name is not UTF-8 |
+[docs/s3.md](docs/s3.md) has the objects, the costs, lifecycle rules, the errors and what another store must do. No test
+has used Amazon's own S3 yet, only a simulated store and MinIO.
 
 ## Limits
 
@@ -441,7 +429,7 @@ No measurement supports these numbers yet. They are in [limits.zig](src/limits.z
 | One input or one result | 4 KiB of JSON |
 | One query to PostgreSQL | 5 seconds, with the wait for a connection. `Storage.timeout` changes it |
 | Look for work | Each second. `look_ms` in the options of the engine changes it |
-| Calls to S3 at once | 8, each with about 640 KiB. One more waits. `calls_max` changes it |
+| Calls to S3 at once | 8, each with about 640 KiB. One more waits. `calls_max` changes it, to 3 or more |
 | Memory | About 540 KiB for each workflow that runs at the same time, 16 of them by default |
 
 ## Write a storage
@@ -469,10 +457,10 @@ After each crash and each failure, the saved result must match what the outside 
 server. It also stops one process in the middle of a write while another one looks for work, ends a connection, and
 renames a table.
 
-The storage in S3 passes the same tests with a simulated store. This one also loses, delays, repeats and refuses each
-request in turn, and checks at each write that no fence goes back and no saved step changes. Two processes then share it
-with random faults, in 300 random orders. `test/s3.sh` sends the requests to a [MinIO](https://github.com/minio/minio)
-server. No test has used Amazon's own S3 yet.
+The storage in S3 passes the same crash tests with a simulated store. The store loses, delays and repeats each request in
+turn, or answers that it is busy, and checks at each write that no fence goes back and no saved step changes. Two
+processes also share it with random faults, in 300 random orders. `test/s3.sh` runs the storage against a
+[MinIO](https://github.com/minio/minio) server.
 
 `zig build prove -Dsapo` checks these rules with [sapo](https://github.com/c4milo/sapo), for every input inside a
 bound:

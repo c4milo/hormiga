@@ -14,7 +14,8 @@ pub const Error = error{
     /// No answer came, the store is too busy, or other processes changed the workflow each time. A write may have
     /// happened.
     StoreUnavailable,
-    /// The store refused the request. Often the bucket is not there, or the key may not read or write it.
+    /// The store refused the request. Often the bucket is not there, the access key lacks a permission, or the
+    /// clock is wrong.
     StoreRefused,
     /// A person changed an object to something that hormiga cannot read.
     Malformed,
@@ -22,12 +23,28 @@ pub const Error = error{
     TextNotUtf8,
 };
 
-/// A step that does not fit beside the saved ones follows steps that hormiga did not write.
+/// What hormiga writes always fits, so `NoSpaceLeft` means that a person changed the object.
 pub fn check_write(result: document_module.WriteError!void) Error!void {
     result catch |err| return switch (err) {
         error.InvalidUtf8 => error.TextNotUtf8,
         error.NoSpaceLeft => error.Malformed,
     };
+}
+
+/// The error of an answer other than `done`.
+pub fn error_of(answer: Answer) Error {
+    return switch (answer) {
+        .done => unreachable,
+        .unavailable => error.StoreUnavailable,
+        .too_large => error.Malformed,
+        .absent, .conflict, .refused => error.StoreRefused,
+    };
+}
+
+/// Counts one more try, and fails after the last one.
+pub fn count_try(tries: *u32) Error!void {
+    tries.* += 1;
+    if (tries.* == limits.tries_max) return error.StoreUnavailable;
 }
 
 pub const Answer = enum {
@@ -43,11 +60,17 @@ pub const Answer = enum {
     too_large,
 };
 
+pub const Sent = enum {
+    sent,
+    /// The client has as many requests as it takes. It takes this one when another has ended.
+    full,
+    refused,
+};
+
 /// The bucket, and how a request gets there. The calls of a storage share it.
 pub const Store = struct {
     context: *anyopaque,
-    /// Gives false when the client takes no request.
-    send: *const fn (context: *anyopaque, request: *const client.Request, response: *client.Response) bool,
+    send: *const fn (context: *anyopaque, request: *const client.Request, response: *client.Response) Sent,
     endpoint: s3.Endpoint,
     prefix: []const u8,
 
@@ -72,13 +95,13 @@ const Page = struct {
     }
 };
 
-/// It has one place in memory, because its parts point to each other.
+/// Do not move it, because its parts point to each other.
 pub const Exchange = struct {
     store: *const Store,
     /// A call has it.
-    is_taken: bool = false,
-    /// `ends` says that the client gave the memory of the request back.
-    state: enum { idle, waits, ends, not_sent, invalid } = .idle,
+    is_taken: bool,
+    /// `finished` says that the client gave the memory of the request back.
+    state: enum { idle, queued, pending, finished, not_sent, invalid },
     signed: s3.Request,
     request: client.Request,
     response: client.Response,
@@ -93,8 +116,17 @@ pub const Exchange = struct {
 
     /// Reads the object of a workflow.
     pub fn get(exchange: *Exchange, name: *const keys.Name, now_ms: u64) void {
+        exchange.get_range(name, null, now_ms);
+    }
+
+    /// Reads the start of the object, which holds the first line and can cut a later one.
+    pub fn get_head(exchange: *Exchange, name: *const keys.Name, now_ms: u64) void {
+        exchange.get_range(name, .{ .offset = 0, .len = limits.head_bytes_max }, now_ms);
+    }
+
+    fn get_range(exchange: *Exchange, name: *const keys.Name, range: ?s3.ObjectRange, now_ms: u64) void {
         const key = keys.workflow(&exchange.key, exchange.store.prefix, name);
-        const signed = exchange.signed.get(&exchange.store.endpoint, seconds(now_ms), key, null);
+        const signed = exchange.signed.get(&exchange.store.endpoint, seconds(now_ms), key, range);
         exchange.begin(signed, "", exchange.document.space());
     }
 
@@ -112,7 +144,7 @@ pub const Exchange = struct {
     /// Marks a workflow as one that has not ended.
     pub fn put_mark(exchange: *Exchange, name: *const keys.Name, now_ms: u64) void {
         const key = keys.unfinished(&exchange.key, exchange.store.prefix, name);
-        // A body without a byte has no length in some clients, and S3 needs one.
+        // S3 needs a `Content-Length`, and some clients send none for an empty body.
         const newline = "\n";
         const signed = exchange.signed.put(&exchange.store.endpoint, seconds(now_ms), key, newline.len, .none);
         exchange.begin(signed, newline, &exchange.scratch);
@@ -135,7 +167,7 @@ pub const Exchange = struct {
     }
 
     fn begin(exchange: *Exchange, signed: s3.Request.Error!void, body: []const u8, into: []u8) void {
-        std.debug.assert(exchange.state != .waits);
+        std.debug.assert(exchange.state != .pending);
         signed catch {
             exchange.state = .invalid;
             return;
@@ -147,16 +179,26 @@ pub const Exchange = struct {
             .body = body,
         };
         exchange.response = .{ .headers = .{ .buffer = &exchange.headers }, .body = into };
-        exchange.state = .waits;
-        if (!exchange.store.send(exchange.store.context, &exchange.request, &exchange.response)) exchange.state = .not_sent;
+        exchange.send();
+    }
+
+    fn send(exchange: *Exchange) void {
+        // The client can end the request before `send` gives its answer.
+        exchange.state = .pending;
+        switch (exchange.store.send(exchange.store.context, &exchange.request, &exchange.response)) {
+            .sent => {},
+            .full => exchange.state = .queued,
+            .refused => exchange.state = .not_sent,
+        }
     }
 
     /// Null until the answer is there.
     pub fn poll(exchange: *Exchange) ?Answer {
+        if (exchange.state == .queued) exchange.send();
         const answer: Answer = switch (exchange.state) {
             .idle => unreachable,
-            .waits => return null,
-            .ends => answer_of(&exchange.response),
+            .queued, .pending => return null,
+            .finished => answer_of(&exchange.response),
             .not_sent => .unavailable,
             .invalid => .refused,
         };
@@ -175,6 +217,11 @@ pub const Exchange = struct {
         if (!s3.response.is_entity_tag(tag)) return false;
         exchange.entity_tag = hormiga.storage.Bounded(limits.entity_tag_bytes_max).from(tag) orelse return false;
         return true;
+    }
+
+    /// Reads the first line of the object that `get` or `get_head` read. Its strings lie in `strings`.
+    pub fn read_head(exchange: *Exchange, strings: *document_module.Strings) Error!document_module.Head {
+        return exchange.document.read_head(exchange.received().len, strings, exchange.store.features());
     }
 
     /// Reads the response of `list`.

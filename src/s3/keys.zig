@@ -4,6 +4,7 @@
 //! not ended.
 const std = @import("std");
 const hormiga = @import("hormiga");
+const stdx = @import("stdx");
 const limits = @import("limits.zig");
 
 const storage = hormiga.storage;
@@ -11,13 +12,15 @@ const storage = hormiga.storage;
 const workflows_directory = "workflows/";
 const unfinished_directory = "unfinished/";
 const extension = ".jsonl";
+const uuid_bytes = stdx.uuid.constants.text_len;
 
 comptime {
-    const longest = limits.prefix_bytes_max + unfinished_directory.len + hormiga.limits.kind_bytes_max + "/".len + limits.uuid_bytes + extension.len;
+    const longest = limits.prefix_bytes_max + unfinished_directory.len + hormiga.limits.kind_bytes_max + "/".len + uuid_bytes + extension.len;
     std.debug.assert(longest <= limits.key_bytes_max);
 }
 
 pub const Buffer = [limits.key_bytes_max]u8;
+pub const Key = storage.Bounded(limits.key_bytes_max);
 
 /// The name of a workflow.
 pub const Name = struct {
@@ -27,12 +30,6 @@ pub const Name = struct {
     /// `kind` is that of a workflow, so it has a limit.
     pub fn of(kind: []const u8, id: hormiga.Uuid) Name {
         return .{ .kind = storage.Kind.from(kind).?, .id = id };
-    }
-
-    /// Whether a listing gives `name` before `other`.
-    pub fn is_before(name: *const Name, other: *const Name) bool {
-        var buffers: [2]Buffer = undefined;
-        return std.mem.lessThan(u8, unfinished(&buffers[0], "", name), unfinished(&buffers[1], "", other));
     }
 };
 
@@ -83,12 +80,4 @@ test "a key gives its workflow back, and another key gives none" {
     try std.testing.expectEqual(null, parse_unfinished("b/", key));
     for ([_][]const u8{ "a/unfinished/", "a/unfinished/ship order", "a/unfinished/ship order/7", "a/workflows/ship order/x", "" }) |other|
         try std.testing.expectEqual(null, parse_unfinished("a/", other));
-}
-
-test "the order is that of the keys, where a space comes before a slash" {
-    const short: Name = .of("ship", .nil);
-    const long: Name = .of("ship order", .nil);
-    try std.testing.expect(long.is_before(&short));
-    try std.testing.expect(!short.is_before(&long));
-    try std.testing.expect(!short.is_before(&short));
 }

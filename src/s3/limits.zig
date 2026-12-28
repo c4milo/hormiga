@@ -1,4 +1,5 @@
 //! The limits of the storage in S3.
+const colibri = @import("colibri");
 const hormiga = @import("hormiga");
 
 const core = hormiga.limits;
@@ -6,17 +7,15 @@ const core = hormiga.limits;
 /// The bytes of the start of each key, which `Options.prefix` gives.
 pub const prefix_bytes_max: usize = 256;
 /// The bytes of a key. S3 takes no longer one.
-pub const key_bytes_max: usize = 1024;
+pub const key_bytes_max: usize = colibri.s3.constants.protocol.key_len_max;
 /// The bytes of an entity tag, with its quotes.
-pub const entity_tag_bytes_max: usize = 128;
+pub const entity_tag_bytes_max: usize = colibri.s3.constants.limits.entity_tag_len_max;
 /// The bytes of the headers of a response, which is as much as colibri reads.
 pub const headers_bytes_max: usize = 16_384;
 
 /// The bytes of the response of a write, which is empty or an error in XML.
 pub const write_response_bytes_max: usize = 16_384;
 
-/// The bytes of a UUID as text.
-pub const uuid_bytes: usize = 36;
 /// JSON writes one byte of a text as six at most, such as `\u0001`.
 const escaped_byte_max: usize = 6;
 /// An input or a result is JSON already, so at most each of its bytes is a quote or a backslash, which takes two.
@@ -33,8 +32,14 @@ pub const object_bytes_max: usize = head_bytes_max + core.steps_max * step_bytes
 
 /// The keys that one listing asks for.
 pub const page_keys_max: usize = 100;
-/// The listings of one look. A store with more unfinished workflows than they hold gets more looks.
-pub const pages_max: usize = 100;
+/// After this many requests, a `take` goes on to no other workflow. The write that takes one, and its new tries, can
+/// still follow. The lease starts with the first request, so most of it must be left after the last.
+pub const take_requests_max: u32 = 32;
+/// The listings of one look for an abandoned workflow. It does not see the unfinished workflows after them.
+pub const abandoned_pages_max: usize = 100;
+
+/// A `take` and a `find_abandoned` each hold the memory of a call for long, and a save must not wait for them.
+pub const calls_min: usize = 3;
 
 /// How often one call reads an object and writes it. A write can meet one of another process, or get no answer.
 pub const tries_max: u32 = 4;
@@ -45,6 +50,7 @@ pub const requests_per_poll_max: usize = 64;
 const time_skew_max_ms: u64 = 900_000;
 
 comptime {
-    // `retry` and `renew_lease` give no time but one that is this much later, and it signs their requests.
+    // `retry` and `renew_lease` do not get the current time. The time of the next try, or the new end of the lease, signs
+    // their requests.
     if (core.lease_ms * 2 > time_skew_max_ms or core.wait_last_ms * 2 > time_skew_max_ms) @compileError("a request must have a time that S3 takes");
 }

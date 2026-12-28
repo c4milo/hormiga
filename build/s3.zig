@@ -4,6 +4,10 @@ const std = @import("std");
 
 const Module = std.Build.Module;
 
+/// The modules that a program uses with `hormiga_s3`. `colibri_rotor` has a name of its own, because the `rotor` of trompa
+/// can be another version.
+const program_modules = [_][]const u8{ "colibri", "colibri_rotor", "stdx" };
+
 /// `stdx` is the one of hormiga and of colibri. The program makes the crypto context of its client with it.
 pub fn add(b: *std.Build, hormiga: *Module, stdx: *Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?*Module {
     const colibri = b.lazyDependency("colibri", .{ .target = target, .release = optimize != .Debug, .rotor = true }) orelse return add_empty(b);
@@ -13,20 +17,15 @@ pub fn add(b: *std.Build, hormiga: *Module, stdx: *Module, target: std.Build.Res
     module.addImport("hormiga", hormiga);
     module.addImport("stdx", stdx);
     use_colibri(module, colibri.module("colibri"));
-    const program_modules = [_]struct { []const u8, *Module }{
-        .{ "colibri", colibri.module("colibri") },
-        // The rotor of trompa can be another version, and it has the name `rotor`.
-        .{ "colibri_rotor", rotor },
-        .{ "stdx", stdx },
-    };
-    for (program_modules) |named| b.modules.put(b.graph.arena, named[0], named[1]) catch @panic("out of memory");
+    for (program_modules, [_]*Module{ colibri.module("colibri"), rotor, stdx }) |name, program_module|
+        b.modules.put(b.graph.arena, name, program_module) catch @panic("out of memory");
     return module;
 }
 
 /// Empty modules under the same names, so that a program can name them before Zig has fetched colibri and its
 /// rotor. Zig then runs the build again.
 fn add_empty(b: *std.Build) ?*Module {
-    for ([_][]const u8{ "hormiga_s3", "colibri", "colibri_rotor", "stdx" }) |name| _ = b.addModule(name, .{});
+    for ([_][]const u8{"hormiga_s3"} ++ program_modules) |name| _ = b.addModule(name, .{});
     return null;
 }
 

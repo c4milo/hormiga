@@ -1,7 +1,6 @@
 //! The start of a workflow, and the read of how it ended.
 const std = @import("std");
 const hormiga = @import("hormiga");
-const limits = @import("limits.zig");
 const keys = @import("keys.zig");
 const document_module = @import("document.zig");
 const exchange_module = @import("exchange.zig");
@@ -44,14 +43,13 @@ pub const Start = struct {
                 if (answer != .done) return error.StoreRefused;
                 try start.put(exchange);
             },
-            .put => return if (answer == .done) .started else start.try_again(exchange),
+            .put => return if (answer == .done) Answer.started else start.try_again(exchange),
         }
         return null;
     }
 
     fn try_again(start: *Start, exchange: *Exchange) Error!?Answer {
-        start.tries += 1;
-        if (start.tries == limits.tries_max) return error.StoreUnavailable;
+        try exchange_module.count_try(&start.tries);
         start.begin(exchange);
         return null;
     }
@@ -59,8 +57,12 @@ pub const Start = struct {
     /// The object is there. It is from this start when its answer was lost.
     fn started(start: *const Start, exchange: *Exchange) Error!Answer {
         var strings: document_module.Strings = undefined;
-        const head = try exchange.document.read_head(exchange.received().len, &strings, exchange.store.features());
-        return if (std.mem.eql(u8, head.write_id, &start.write_id.write_text())) .started else .exists;
+        const head = try exchange.read_head(&strings);
+        return if (std.mem.eql(u8, head.start_id, &start.write_id.write_text())) .started else .exists;
+    }
+
+    pub fn makes_due(_: *const Start, answer: Answer) bool {
+        return answer == .started;
     }
 
     fn put(start: *Start, exchange: *Exchange) Error!void {
@@ -78,6 +80,7 @@ pub const Start = struct {
             .ending = null,
             .outcome = "",
             .input = new.input,
+            .start_id = &write_id,
             .write_id = &write_id,
         }, exchange.store.features()));
         start.sent = .put;
@@ -92,19 +95,17 @@ pub const FindStatus = struct {
     now_ms: u64,
 
     pub fn begin(find: *FindStatus, exchange: *Exchange) void {
-        exchange.get(&find.name, find.now_ms);
+        exchange.get_head(&find.name, find.now_ms);
     }
 
     pub fn go_on(_: *FindStatus, exchange: *Exchange, answer: exchange_module.Answer) Error!?Answer {
         switch (answer) {
             .done => {},
             .absent => return .absent,
-            .unavailable => return error.StoreUnavailable,
-            .too_large => return error.Malformed,
-            .conflict, .refused => return error.StoreRefused,
+            else => return exchange_module.error_of(answer),
         }
         var strings: document_module.Strings = undefined;
-        const head = try exchange.document.read_head(exchange.received().len, &strings, exchange.store.features());
+        const head = try exchange.read_head(&strings);
         const ending = head.ending orelse return .unfinished;
         return .{ .ended = .{ .ending = ending, .text = storage.Json.from(head.outcome).? } };
     }

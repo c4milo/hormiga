@@ -35,6 +35,8 @@ pub const ObjectStore = struct {
     page: std.ArrayList(u8) = .empty,
     /// In place of each answer.
     outage: ?Reply = null,
+    /// The key of the program may not delete.
+    refuses_delete: bool = false,
 
     pub fn deinit(store: *ObjectStore) void {
         for (store.objects.items) |object| {
@@ -94,6 +96,7 @@ pub const ObjectStore = struct {
             return .{ .status = 200, .body = found, .entity_tag = tag_of(found) };
         }
         std.debug.assert(std.mem.eql(u8, message.method, "DELETE"));
+        if (store.refuses_delete) return .{ .status = 403, .body = "<Error><Code>AccessDenied</Code></Error>" };
         if (bytes != null) {
             const object = store.objects.orderedRemove(store.index_of(key));
             gpa.free(object.key);
