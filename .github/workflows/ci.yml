@@ -53,6 +53,21 @@ jobs:
       - name: Ship the example's order through a restart
         run: test/postgres.sh example
 
+  s3:
+    name: Test with MinIO
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Zig
+        run: tools/install_zig.sh "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Install MinIO
+        run: |
+          GOBIN="$RUNNER_TEMP/minio" go install github.com/minio/minio@v0.0.0-20251015172955-9e49d5e7a648 # RELEASE.2025-10-15T17-29-55Z
+          echo "$RUNNER_TEMP/minio" >> "$GITHUB_PATH"
+      - name: Test against a server
+        run: test/s3.sh --summary all
+
   prove:
     name: Proofs
     runs-on: ubuntu-26.04

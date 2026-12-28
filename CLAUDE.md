@@ -39,6 +39,7 @@ uses it.
   fewer that says why. It names no AI tool.
 - Run `zig build prove -Dsapo` too after a change to `src/key.zig`, `src/retry.zig` or `src/memory/`.
 - Run `test/postgres.sh` too after a change to `src/postgres/`, `src/storage.zig` or `test/`.
+- Run `test/s3.sh` too after a change to `src/s3/`, `src/storage.zig` or `test/`.
 - A version of the tables in `src/postgres/sql/` that a release has never changes. A change is a new file.
 - Run `zig build test` before each commit, and `zig build test` in `examples/order/` when the public names or
   the README's example change.

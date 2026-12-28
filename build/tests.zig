@@ -6,6 +6,7 @@ pub const Options = struct {
     hormiga: *std.Build.Module,
     oruga: *std.Build.Module,
     postgres: ?*std.Build.Module,
+    s3: ?*std.Build.Module,
     /// The file that oruga made of test/workflows.zig.
     workflows: std.Build.LazyPath,
     target: std.Build.ResolvedTarget,
@@ -26,6 +27,7 @@ pub fn add(b: *std.Build, step: *std.Build.Step, options: Options) void {
     system.addImport("world", world);
     system.addImport("workflows", workflows);
     if (options.postgres) |postgres| add_postgres(b, step, options, .{ .postgres = postgres, .world = world, .workflows = workflows }, filters);
+    if (options.s3) |s3| add_s3(b, step, options, .{ .s3 = s3, .world = world, .workflows = workflows }, filters);
     const program = b.addTest(.{ .name = "test", .root_module = system, .filters = filters });
     step.dependOn(&b.addRunArtifact(program).step);
 }
@@ -57,4 +59,36 @@ fn add_postgres(b: *std.Build, step: *std.Build.Step, options: Options, modules:
     const server_step = b.step("test-postgres", "Run the tests of hormiga_postgres against a server (needs -Dpostgres-socket)");
     const run = &b.addRunArtifact(program).step;
     server_step.dependOn(if (socket != null) run else &b.addFail("test/postgres.sh starts a server and gives -Dpostgres-socket").step);
+}
+
+const S3Modules = struct { s3: *std.Build.Module, world: *std.Build.Module, workflows: *std.Build.Module };
+
+/// `test` runs the tests with the simulated store, and compiles those that need a server. `test-s3` runs these.
+fn add_s3(b: *std.Build, step: *std.Build.Step, options: Options, modules: S3Modules, filters: []const []const u8) void {
+    const units = b.addTest(.{ .name = "s3", .root_module = modules.s3, .filters = filters });
+    step.dependOn(&b.addRunArtifact(units).step);
+
+    const simulated = b.addTest(.{ .name = "s3-simulated", .root_module = create_s3(b, options, modules, "test/s3_test.zig"), .filters = filters });
+    step.dependOn(&b.addRunArtifact(simulated).step);
+
+    const port = b.option(u16, "s3-port", "The port of a MinIO server on this machine, for test-s3");
+    const settings = b.addOptions();
+    settings.addOption(u16, "port", port orelse 0);
+    const system = create_s3(b, options, modules, "test/s3_server_test.zig");
+    system.addOptions("settings", settings);
+    system.addImport("rotor", b.modules.get("colibri_rotor").?);
+    const program = b.addTest(.{ .name = "s3-server", .root_module = system, .filters = filters });
+    step.dependOn(&program.step);
+    const server_step = b.step("test-s3", "Run the tests of hormiga_s3 against a server (needs -Ds3-port)");
+    const run = &b.addRunArtifact(program).step;
+    server_step.dependOn(if (port != null) run else &b.addFail("test/s3.sh starts a server and gives -Ds3-port").step);
+}
+
+fn create_s3(b: *std.Build, options: Options, modules: S3Modules, root: []const u8) *std.Build.Module {
+    const module = create(b, options, b.path(root));
+    module.addImport("world", modules.world);
+    module.addImport("workflows", modules.workflows);
+    module.addImport("hormiga_s3", modules.s3);
+    for ([_][]const u8{ "colibri", "stdx" }) |name| module.addImport(name, b.modules.get(name).?);
+    return module;
 }
