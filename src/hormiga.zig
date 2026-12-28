@@ -14,6 +14,7 @@ pub const Engine = @import("engine.zig").Engine;
 pub const Event = @import("event.zig").Event;
 pub const Memory = @import("memory/memory.zig").Memory;
 pub const Run = @import("run.zig").Run;
+pub const Status = @import("status.zig").Status;
 pub const Workflow = @import("workflow.zig").Workflow;
 
 /// stdx's types that this library takes, so a program needs no stdx of its own.

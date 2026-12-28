@@ -253,6 +253,21 @@ const next_ms = engine.poll(now_ms);
 
 The memory storage loses its workflows when the program ends, so use it for tests.
 
+### Read the result
+
+`engine.status` says whether a workflow has ended, and with what. It works in any process, also after a restart:
+
+```zig
+// The strings of the result lie in here.
+var strings: [hormiga.limits.json_bytes_max]u8 = undefined;
+switch (try await(engine.status(ShipOrder, order_id, now_ms, &strings))) {
+    .absent => {}, // Nobody started it.
+    .unfinished => {},
+    .done => |receipt| show(receipt),
+    .refused => |err| explain(err), // One of the errors that you listed.
+}
+```
+
 ### Watch it
 
 `observe` gets these events. Set an alert on `stuck` and `abandoned`.
@@ -353,7 +368,7 @@ No measurement supports these numbers yet. They are in [limits.zig](src/limits.z
 
 ## Write a storage
 
-A storage is a Zig type with seven calls. [storage.zig](src/storage.zig) states what each one must do, and the
+A storage is a Zig type with eight calls. [storage.zig](src/storage.zig) states what each one must do, and the
 build names a call that is missing. The [storage in memory](src/memory/memory.zig) is the shortest example.
 
 Each time a process takes a workflow, the storage gives it a number, one higher than the last. This number is the
@@ -390,7 +405,6 @@ in PostgreSQL.
 
 Hormiga works with PostgreSQL and in memory, and has no release yet. Still missing:
 
-- a call that reads the result of a finished workflow;
 - the deletion of old workflows;
 - a formal model of how processes hand a workflow over.
 

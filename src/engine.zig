@@ -1,8 +1,10 @@
 //! The engine that a program makes: it joins a storage, the program's workflows and the scheduler.
 const std = @import("std");
 const stdx = @import("stdx");
+const limits = @import("limits.zig");
 const storage_module = @import("storage.zig");
 const storage_port = @import("storage_port.zig");
+const status_module = @import("status.zig");
 const value = @import("value.zig");
 const Event = @import("event.zig").Event;
 const Execution = @import("execution.zig").Execution;
@@ -145,6 +147,17 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
                 if (pending.call) |*call| call.wait_stop();
             }
         };
+
+        /// Reads whether a workflow has ended, and with what. It is a thing to wait for, and does nothing until its
+        /// first poll. It reads the result as the type that `Workflow` gives. The strings of the result lie in
+        /// `strings`.
+        pub fn status(engine: Self, comptime Workflow: type, id: stdx.uuid.Uuid, now_ms: u64, strings: *[limits.json_bytes_max]u8) status_module.FindStatus(Storage, Workflow) {
+            return .{
+                .call = engine.home.storage.find_status(.{ .kind = Workflow.kind, .id = id, .now_ms = now_ms }),
+                .strings = strings,
+                .features = engine.home.scheduler.shared.features,
+            };
+        }
 
         /// Looks for work at the next poll. `start` does this by itself. Call it when the program
         /// started a workflow in another way.

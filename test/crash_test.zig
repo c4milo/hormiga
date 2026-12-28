@@ -10,7 +10,7 @@ const gpa = shop_module.gpa;
 const rounds_max = 10_000;
 
 /// Runs a process until the workflow ends or the fuse does. Nothing of the process is left after it.
-fn run_process(comptime Shop: type, shop: *Shop, points: ?u32) !void {
+pub fn run_process(comptime Shop: type, shop: *Shop, points: ?u32) !void {
     shop.world.fuse = .{ .left = points };
     var engine = try shop.open(Shop.Engine, 1);
     defer engine.deinit(gpa);
@@ -21,18 +21,18 @@ fn run_process(comptime Shop: type, shop: *Shop, points: ?u32) !void {
     return error.NeverEnds;
 }
 
-fn is_ended(shop: anytype) !bool {
+pub fn is_ended(shop: anytype) !bool {
     return (try shop.saved(ShipOrder, shop_module.id(1))).ending != null;
 }
 
-fn start_order(shop: anytype) !void {
+pub fn start_order(shop: anytype) !void {
     var engine = try shop.open(@TypeOf(shop.*).Engine, 1);
     defer engine.deinit(gpa);
     try std.testing.expectEqual(.started, try shop.start(&engine, ShipOrder, shop_module.id(1), shop_module.order));
 }
 
 /// The saved result, and what the services did, agree on one price.
-fn check_shipped(shop: anytype) !void {
+pub fn check_shipped(shop: anytype) !void {
     const world = &shop.world;
     const price = world.amount_of("/reserve").?;
     var buffer: [64]u8 = undefined;

@@ -83,6 +83,11 @@ pub const MemoryBacking = struct {
     }
 };
 
+/// A real store refuses a request whose time is far from its own, so its backing gives the time.
+fn start_ms(comptime Backing: type, default_ms: u64) u64 {
+    return if (@hasDecl(Backing, "now_ms")) Backing.now_ms() else default_ms;
+}
+
 /// A shop whose workflows are in the storage `Backing.Inner`.
 pub fn ShopOn(comptime Backing: type) type {
     return struct {
@@ -99,6 +104,7 @@ pub fn ShopOn(comptime Backing: type) type {
         pub fn init(shop: *Self) !void {
             shop.* = .{ .backing = undefined };
             try shop.backing.init();
+            shop.world.now_ms = start_ms(Backing, shop.world.now_ms);
             shop.storage = .{ .inner = &shop.backing.inner, .world = &shop.world };
         }
 
@@ -119,6 +125,17 @@ pub fn ShopOn(comptime Backing: type) type {
 
         pub fn start(shop: *Self, engine: anytype, comptime Workflow: type, workflow_id: Uuid, input: Workflow.Input) !hormiga.storage.Started {
             var call = engine.start(Workflow, workflow_id, input, shop.world.now_ms);
+            for (0..rounds_max) |_| {
+                if (call.wait_poll()) |answer| return answer;
+                try shop.backing.settle();
+                shop.world.now_ms += 1;
+            }
+            return error.NeverEnds;
+        }
+
+        /// The strings of a result lie in `strings`.
+        pub fn status(shop: *Self, engine: anytype, comptime Workflow: type, workflow_id: Uuid, strings: *[hormiga.limits.json_bytes_max]u8) !hormiga.Status(Workflow) {
+            var call = engine.status(Workflow, workflow_id, shop.world.now_ms, strings);
             for (0..rounds_max) |_| {
                 if (call.wait_poll()) |answer| return answer;
                 try shop.backing.settle();

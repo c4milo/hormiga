@@ -46,11 +46,23 @@ pub const Head = struct {
 };
 
 pub fn step(row: *const statements.ListSteps.Row) Error!storage.StepRecord {
-    const text = if (row.result) |json| json.text else row.refusal orelse return error.Malformed;
+    const ended = try outcome_from(row.result, row.refusal);
     return .{
         .name = storage.StepName.from(row.name) orelse return error.Malformed,
         .id = if (row.step_id) |id| uuid_from(id) else null,
-        .ending = if (row.result == null) .refused else .done,
+        .ending = ended.ending,
+        .text = ended.text,
+    };
+}
+
+pub fn status(row: *const statements.FindStatus.Row) Error!storage.Status {
+    return if (row.is_ended) .{ .ended = try outcome_from(row.result, row.refusal) } else .unfinished;
+}
+
+fn outcome_from(result: ?trompa.Json, refusal: ?[]const u8) Error!storage.Outcome {
+    const text = if (result) |json| json.text else refusal orelse return error.Malformed;
+    return .{
+        .ending = if (result == null) .refused else .done,
         .text = storage.Json.from(text) orelse return error.Malformed,
     };
 }

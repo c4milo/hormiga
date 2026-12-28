@@ -32,6 +32,7 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
         const RenewLease = OrElse(One(statements.RenewLease, storage.Held, held), .lost);
         const End = OrElse(One(statements.EndWorkflow, storage.Held, held), .lost);
         const SaveStep = OrElse(One(statements.SaveStep, storage.Saved, saved), .lost);
+        const FindStatus = OrElse(One(statements.FindStatus, storage.Status, status_of), .absent);
         const FindAbandoned = One(statements.FindAbandonedWorkflow, storage.Abandoned, abandoned);
 
         pub fn start(self: *Self, new: storage.New) Start {
@@ -99,6 +100,10 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
             return .init(self.client, .{ .due_before = rows.timestamp(due_before_ms) }, self.request());
         }
 
+        pub fn find_status(self: *Self, wanted: storage.Find) FindStatus {
+            return .{ .query = .init(self.client, .{ .kind = wanted.kind, .id = rows.uuid_of(wanted.id) }, self.request()) };
+        }
+
         fn request(self: *const Self) trompa_rotor.RequestOptions {
             return .{ .token = self.wake_token, .timeout = self.timeout };
         }
@@ -121,6 +126,10 @@ pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
 
         fn abandoned(row: *const statements.FindAbandonedWorkflow.Row) Error!storage.Abandoned {
             return rows.abandoned(row);
+        }
+
+        fn status_of(row: *const statements.FindStatus.Row) Error!storage.Status {
+            return rows.status(row);
         }
     };
 }

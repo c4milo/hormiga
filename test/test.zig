@@ -4,4 +4,5 @@ test {
     _ = @import("engine_test.zig");
     _ = @import("slow_storage_test.zig");
     _ = @import("storage_test.zig");
+    _ = @import("status_test.zig");
 }
