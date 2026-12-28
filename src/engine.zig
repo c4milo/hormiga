@@ -18,7 +18,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
     comptime check_count(Storage, workflows.len);
     return struct {
         const Self = @This();
-        const RenewLeaseCall = storage_port.Call(Storage, "renew_lease", storage_port.RenewLease, storage_module.Held);
+        const RenewLeaseCall = storage_port.Call(Storage, "renew_lease", storage_port.RenewLease, storage_module.LeaseStatus);
         const ClaimCall = storage_port.Call(Storage, "claim", storage_port.ClaimArguments, storage_module.Claimed);
         const FindAbandonedCall = storage_port.Call(Storage, "find_abandoned", storage_port.FindAbandoned, ?storage_module.Abandoned);
 
@@ -29,7 +29,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             context: Context,
             storage: *Storage,
             /// The most workflows that run at once in this process. Each takes about 540 KiB.
-            runs_max: usize = 16,
+            concurrent_workflows_max: usize = 16,
             /// From a random source, and another one in each process. It spreads the tries.
             seed: u64,
             /// From `stdx.platform.CpuFeatures.detect()`, once when the program starts.
@@ -59,7 +59,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             memories: []Memory,
         };
 
-        const known = known_of(workflows);
+        const registered = registered_of(workflows);
         const jobs = jobs_of(workflows);
         const job_size = largest(workflows, "size");
         const job_alignment = largest(workflows, "alignment");
@@ -68,12 +68,12 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
 
         /// Allocates all that the engine ever uses.
         pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Self {
-            std.debug.assert(options.runs_max > 0 and options.storage_poll_interval_ms > 0);
+            std.debug.assert(options.concurrent_workflows_max > 0 and options.storage_poll_interval_ms > 0);
             const home = try gpa.create(Home);
             errdefer gpa.destroy(home);
-            const executions = try gpa.alloc(Execution, options.runs_max);
+            const executions = try gpa.alloc(Execution, options.concurrent_workflows_max);
             errdefer gpa.free(executions);
-            const memories = try gpa.alloc(Memory, options.runs_max);
+            const memories = try gpa.alloc(Memory, options.concurrent_workflows_max);
             for (executions, memories) |*execution, *memory| {
                 memory.write = .{ .storage = options.storage };
                 memory.renew_lease = .{ .storage = options.storage };
@@ -93,7 +93,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
                     .seed = options.seed,
                 },
                 .executions = executions,
-                .known = &known,
+                .registered_workflows = &registered,
                 .jobs = &jobs,
                 .storage_poll_interval_ms = options.storage_poll_interval_ms,
                 .claim = home.claim.port(),
@@ -115,7 +115,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
         /// nothing until its first poll. A second start with the same kind and ID gives `.exists` and
         /// changes nothing.
         pub fn start(engine: Self, comptime Workflow: type, id: stdx.uuid.Uuid, input: Workflow.Input, now_ms: u64) Start {
-            comptime check_known(workflows, Workflow);
+            comptime check_registered(workflows, Workflow);
             var pending: Start = .{ .home = engine.home, .kind = Workflow.kind, .version = Workflow.version, .id = id, .now_ms = now_ms };
             pending.is_too_long = std.meta.isError(value.write(Workflow.Input, &input, &pending.input, engine.home.scheduler.shared.features));
             return pending;
@@ -194,10 +194,10 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
     };
 }
 
-fn known_of(comptime workflows: []const type) [workflows.len]storage_module.Known {
-    var known: [workflows.len]storage_module.Known = undefined;
-    for (workflows, &known) |Workflow, *name| name.* = .{ .kind = Workflow.kind, .version = Workflow.version };
-    return known;
+fn registered_of(comptime workflows: []const type) [workflows.len]storage_module.RegisteredWorkflow {
+    var registered: [workflows.len]storage_module.RegisteredWorkflow = undefined;
+    for (workflows, &registered) |Workflow, *name| name.* = .{ .kind = Workflow.kind, .version = Workflow.version };
+    return registered;
 }
 
 fn jobs_of(comptime workflows: []const type) [workflows.len]*const Job.Calls {
@@ -212,15 +212,15 @@ fn largest(comptime workflows: []const type, comptime name: []const u8) usize {
     return size;
 }
 
-fn check_known(comptime workflows: []const type, comptime Workflow: type) void {
+fn check_registered(comptime workflows: []const type, comptime Workflow: type) void {
     for (workflows) |other| if (other == Workflow) return;
     @compileError("the engine does not have the workflow '" ++ Workflow.kind ++ "'");
 }
 
-/// A storage can have a limit of its own, as `known_max`.
+/// A storage can have a limit of its own, as `registered_workflows_max`.
 fn check_count(comptime Storage: type, comptime count: usize) void {
-    if (@hasDecl(Storage, "known_max") and count > Storage.known_max)
-        @compileError(@typeName(Storage) ++ " takes fewer workflows in one engine, see its `known_max`");
+    if (@hasDecl(Storage, "registered_workflows_max") and count > Storage.registered_workflows_max)
+        @compileError(@typeName(Storage) ++ " takes fewer workflows in one engine, see its `registered_workflows_max`");
 }
 
 fn check_workflows(comptime workflows: []const type) void {

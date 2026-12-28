@@ -36,10 +36,10 @@ pub const Saved = struct {
     outcome: hormiga.storage.Json,
     fence: u64,
     due_ms: u64,
-    attempts: u32,
+    failed_attempts: u32,
     last_error: hormiga.storage.ErrorName,
     step_count: usize,
-    has_refusal: bool,
+    has_failed_step: bool,
 };
 
 /// The storage in memory, and how a test reads it.
@@ -69,15 +69,15 @@ pub const MemoryBacking = struct {
             .outcome = workflow.outcome,
             .fence = workflow.fence,
             .due_ms = workflow.due_ms,
-            .attempts = workflow.attempts,
+            .failed_attempts = workflow.failed_attempts,
             .last_error = workflow.last_error,
             .step_count = 0,
-            .has_refusal = false,
+            .has_failed_step = false,
         };
         for (memory.steps[0..memory.step_count]) |*step| {
             if (step.workflow != index) continue;
             saved.step_count += 1;
-            if (step.record.ending == .refused) saved.has_refusal = true;
+            if (step.record.ending == .failed) saved.has_failed_step = true;
         }
         return saved;
     }
@@ -112,11 +112,11 @@ pub fn ShopOn(comptime Backing: type) type {
             shop.backing.deinit();
         }
 
-        pub fn open(shop: *Self, comptime AnyEngine: type, runs_max: usize) !AnyEngine {
+        pub fn open(shop: *Self, comptime AnyEngine: type, concurrent_workflows_max: usize) !AnyEngine {
             return .init(gpa, .{
                 .context = &shop.world,
                 .storage = &shop.storage,
-                .runs_max = runs_max,
+                .concurrent_workflows_max = concurrent_workflows_max,
                 .seed = shop.world.now_ms,
                 .features = .target(),
                 .observe = World.observe,

@@ -6,7 +6,7 @@ WITH first_due AS (
   FROM hormiga_workflows
   WHERE ended IS NULL
     AND due <= $3
-    AND (kind, version) IN (SELECT known.kind, known.version FROM unnest($1::text[], $2::int8[]) AS known (kind, version))
+    AND (kind, version) IN (SELECT registered.kind, registered.version FROM unnest($1::text[], $2::int8[]) AS registered (kind, version))
   ORDER BY due
   LIMIT 1
   FOR UPDATE SKIP LOCKED
@@ -16,5 +16,5 @@ SET fence = workflow.fence + 1, due = $4
 FROM first_due
 WHERE workflow.kind = first_due.kind AND workflow.id = first_due.id
 RETURNING
-  workflow.kind, workflow.id, workflow.version, workflow.fence, workflow.input, workflow.waits, workflow.attempts,
+  workflow.kind, workflow.id, workflow.version, workflow.fence, workflow.input, workflow.retries, workflow.failed_attempts,
   workflow.last_step, workflow.last_error

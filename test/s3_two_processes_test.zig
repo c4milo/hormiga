@@ -24,7 +24,7 @@ const Second = struct {
         second.engine = try .init(gpa, .{
             .context = &shop.world,
             .storage = &second.storage,
-            .runs_max = 1,
+            .concurrent_workflows_max = 1,
             .seed = 2,
             .features = .target(),
         });

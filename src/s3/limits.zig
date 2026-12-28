@@ -54,5 +54,5 @@ const time_skew_max_ms: u64 = 900_000;
 comptime {
     // `retry` and `renew_lease` do not get the current time. The time of the next try, or the new end of the lease, signs
     // their requests.
-    if (core.lease_ms * 2 > time_skew_max_ms or core.wait_last_ms * 2 > time_skew_max_ms) @compileError("a request must have a time that S3 takes");
+    if (core.lease_ms * 2 > time_skew_max_ms or core.retry_max_interval_ms * 2 > time_skew_max_ms) @compileError("a request must have a time that S3 takes");
 }

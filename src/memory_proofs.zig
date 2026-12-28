@@ -10,13 +10,13 @@ const Memory = @import("memory/memory.zig").Memory;
 const Workflow = @import("memory/memory.zig").Workflow;
 
 const kind = "k";
-const known = [_]storage.Known{.{ .kind = kind, .version = 1 }};
+const registered = [_]storage.RegisteredWorkflow{.{ .kind = kind, .version = 1 }};
 
 /// The parts of the storage that a call could change.
 const Seen = struct {
     fence: u64,
     due_ms: u64,
-    waits: u32,
+    retries: u32,
     ending: ?storage.Ending,
     outcome: ?u8,
     step: ?u8,
@@ -26,7 +26,7 @@ const Seen = struct {
         return .{
             .fence = workflow.fence,
             .due_ms = workflow.due_ms,
-            .waits = workflow.waits,
+            .retries = workflow.retries,
             .ending = workflow.ending,
             .outcome = if (workflow.outcome.len == 0) null else workflow.outcome.bytes[0],
             .step = if (memory.step_count == 0) null else memory.steps[0].record.text.bytes[0],
@@ -48,15 +48,15 @@ fn any_state(step_count: u1) Memory {
         .outcome = .{},
         .fence = sapo.any(u64),
         .due_ms = sapo.any(u64),
-        .waits = sapo.any(u32),
-        .attempts = sapo.any(u32),
+        .retries = sapo.any(u32),
+        .failed_attempts = sapo.any(u32),
         .last_step_ms = sapo.any(u64),
         .last_error = .{},
     };
     if (workflows[0].ending != null) workflows[0].outcome = any_text();
     // It would take a process 584 million years to get there, with a claim in each nanosecond.
     sapo.assume(workflows[0].fence < 0xffff_ffff_ffff_ffff);
-    steps[0] = .{ .workflow = 0, .record = .{ .name = storage.StepName.from("s").?, .id = null, .ending = .done, .text = any_text() } };
+    steps[0] = .{ .workflow = 0, .record = .{ .name = storage.StepName.from("s").?, .id = null, .ending = .completed, .text = any_text() } };
     return .{ .workflows = &workflows, .workflow_count = 1, .steps = &steps, .step_count = step_count };
 }
 
@@ -73,8 +73,8 @@ fn write_any(memory: *Memory, comptime write: Write, fence: u64) bool {
     const lease: storage.Lease = .{ .kind = kind, .id = .nil, .fence = fence };
     const text = [1]u8{sapo.any(u8)};
     var call = switch (write) {
-        .save_step => memory.save_step(lease, .{ .name = "s", .id = null, .ending = .done, .text = &text, .now_ms = sapo.any(u64) }),
-        .retry => memory.retry(lease, .{ .due_ms = sapo.any(u64), .waits = sapo.any(u32), .attempts = sapo.any(u32), .last_error = "E" }),
+        .save_step => memory.save_step(lease, .{ .name = "s", .id = null, .ending = .completed, .text = &text, .now_ms = sapo.any(u64) }),
+        .retry => memory.retry(lease, .{ .due_ms = sapo.any(u64), .retries = sapo.any(u32), .failed_attempts = sapo.any(u32), .last_error = "E" }),
         .renew_lease => memory.renew_lease(lease, sapo.any(u64)),
         .end => memory.end(lease, .{ .ending = sapo.any(storage.Ending), .text = &text, .now_ms = sapo.any(u64) }),
     };
@@ -82,7 +82,7 @@ fn write_any(memory: *Memory, comptime write: Write, fence: u64) bool {
 }
 
 fn is_same(before: Seen, after: Seen) bool {
-    return before.fence == after.fence and before.due_ms == after.due_ms and before.waits == after.waits and
+    return before.fence == after.fence and before.due_ms == after.due_ms and before.retries == after.retries and
         before.ending == after.ending and before.outcome == after.outcome and before.step == after.step;
 }
 
@@ -132,7 +132,7 @@ pub const proof_end_keeps_what_is_saved_options: sapo.Options = write_options;
 pub fn proof_a_claim_gives_a_higher_fence() void {
     var memory = any_state(sapo.any(u1));
     const before: Seen = .of(&memory);
-    var call = memory.claim(.{ .known = &known, .now_ms = sapo.any(u64), .lease_until_ms = sapo.any(u64) }, &record);
+    var call = memory.claim(.{ .registered_workflows = &registered, .now_ms = sapo.any(u64), .lease_until_ms = sapo.any(u64) }, &record);
     const claimed = (call.wait_poll().? catch unreachable) == .claimed;
     const after: Seen = .of(&memory);
     sapo.cover(claimed and before.step != null, "a process claims a workflow with a step");

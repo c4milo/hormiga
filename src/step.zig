@@ -7,12 +7,12 @@ const Progress = @import("progress.zig").Progress;
 const Uuid = stdx.uuid.Uuid;
 
 /// A step whose work is `Call`. Do not move it after its first poll.
-pub fn Step(comptime Refusals: type, comptime Call: type) type {
+pub fn Step(comptime TerminalErrors: type, comptime Call: type) type {
     return struct {
         const Self = @This();
         const Value = Payload(Call.WaitResult);
 
-        pub const WaitResult = (Refusals || error{Stopped})!Value;
+        pub const WaitResult = (TerminalErrors || error{Stopped})!Value;
 
         state: State,
         call: Call,
@@ -21,10 +21,10 @@ pub fn Step(comptime Refusals: type, comptime Call: type) type {
             switch (step.state.poll()) {
                 .waits => return null,
                 .stopped => return error.Stopped,
-                .saved => |index| return read_answer(Refusals, Value, &step.state, index),
+                .saved => |index| return read_answer(TerminalErrors, Value, &step.state, index),
                 .calls => {
                     const result = step.call.wait_poll() orelse return null;
-                    finish(Refusals, Value, &step.state, result);
+                    finish(TerminalErrors, Value, &step.state, result);
                     // A stopped step ends now. Each other one waits for the engine.
                     return if (step.state.phase == .stopped) error.Stopped else null;
                 },
@@ -90,25 +90,25 @@ pub const State = struct {
 };
 
 /// The call has ended: asks for the save of its answer, or pauses the run when it has none.
-fn finish(comptime Refusals: type, comptime Value: type, state: *State, result: anytype) void {
+fn finish(comptime TerminalErrors: type, comptime Value: type, state: *State, result: anytype) void {
     const progress = state.progress;
     if (progress.stopping) {
         state.phase = .stopped;
         return;
     }
     const text = &progress.record.steps[progress.record.step_count].text;
-    const ending = value.write_answer(Refusals, Value, result, text, progress.features) catch |err| return state.pause(err);
+    const ending = value.write_answer(TerminalErrors, Value, result, text, progress.features) catch |err| return state.pause(err);
     progress.end_step(ending);
     state.phase = .saves;
 }
 
 /// The saved answer. The first run reads it back too, so each run sees the same.
-fn read_answer(comptime Refusals: type, comptime Value: type, state: *State, index: usize) ?((Refusals || error{Stopped})!Value) {
+fn read_answer(comptime TerminalErrors: type, comptime Value: type, state: *State, index: usize) ?((TerminalErrors || error{Stopped})!Value) {
     const progress = state.progress;
     const saved = &progress.record.steps[index];
-    if (saved.ending == .refused) {
-        if (value.refusal_named(Refusals, saved.text.slice())) |refusal| return refusal;
-        state.pause(error.SavedRefusalUnknown);
+    if (saved.ending == .failed) {
+        if (value.terminal_error_named(TerminalErrors, saved.text.slice())) |terminal_error| return terminal_error;
+        state.pause(error.SavedErrorUnknown);
         return null;
     }
     return progress.read_step(Value, index) catch |err| {

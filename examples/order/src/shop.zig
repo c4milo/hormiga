@@ -2,7 +2,7 @@
 const std = @import("std");
 const hormiga = @import("hormiga");
 
-/// The bank's refusal is an answer, which hormiga saves. Each other error means that there is no answer
+/// A declined card is an answer, which hormiga saves. Each other error means that there is no answer
 /// yet, so hormiga tries the step again later.
 pub const Run = hormiga.Run(error{CardDeclined});
 pub const Error = Run.Error || error{NoAnswer};
@@ -32,9 +32,9 @@ pub const Shop = struct {
     /// Hears what happens. A real program writes a log line and counts a metric.
     pub fn observe(shop: *Shop, event: *const hormiga.Event) void {
         switch (event.name) {
-            .step_done => shop.print("  saved \"{s}\"\n", .{event.step}),
-            .waits => shop.print("  \"{s}\" got {s}, and is tried again later\n", .{ event.step, event.error_name }),
-            .done => shop.is_done = true,
+            .step_completed => shop.print("  saved \"{s}\"\n", .{event.step}),
+            .retry_scheduled => shop.print("  \"{s}\" got {s}, and is tried again later\n", .{ event.step, event.error_name }),
+            .completed => shop.is_done = true,
             else => {},
         }
     }

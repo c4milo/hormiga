@@ -19,11 +19,11 @@ const Case = struct {
     /// The polls that asked for another poll at once.
     urgent_polls: u32 = 0,
 
-    fn init(case: *Case, runs_max: usize) !void {
+    fn init(case: *Case, concurrent_workflows_max: usize) !void {
         case.urgent_polls = 0;
         try case.shop.init();
         errdefer case.shop.deinit();
-        case.engine = try case.shop.open(Engine, runs_max);
+        case.engine = try case.shop.open(Engine, concurrent_workflows_max);
         errdefer case.engine.deinit(gpa);
         _ = try case.shop.start(&case.engine, Count, id(1), .{ .steps = 1 });
     }
@@ -64,7 +64,7 @@ test "a slow lease renewal or a slow save does not make the engine spin" {
         case.urgent_polls = 0;
         case.poll_for(3 * limits.lease_ms);
         try std.testing.expect(case.urgent_polls < 20);
-        try std.testing.expect(case.shop.world.events.get(.lost) >= 1);
+        try std.testing.expect(case.shop.world.events.get(.lease_lost) >= 1);
     }
 }
 
@@ -80,7 +80,7 @@ test "a step that never answers is stuck, and is reported again" {
         world.now_ms += 1_000;
     }
     try std.testing.expectEqual(2 * hour_ms / limits.stuck_ms - 1, world.events.get(.stuck));
-    try std.testing.expectEqual(0, world.events.get(.lost));
+    try std.testing.expectEqual(0, world.events.get(.lease_lost));
 }
 
 test "a process that lost a workflow does not hold it any longer" {
@@ -92,9 +92,9 @@ test "a process that lost a workflow does not hold it any longer" {
     case.poll_for(10);
     world.now_ms += limits.lease_ms;
     case.poll_for(1);
-    try std.testing.expectEqual(1, world.events.get(.lost));
+    try std.testing.expectEqual(1, world.events.get(.lease_lost));
     const due_ms = (try case.shop.saved(Count, id(1))).due_ms;
-    case.poll_for(2 * limits.lease_renew_ms);
+    case.poll_for(2 * limits.lease_renew_interval_ms);
     try std.testing.expectEqual(0, case.shop.storage.calls.get(.renew_lease));
     try std.testing.expectEqual(due_ms, (try case.shop.saved(Count, id(1))).due_ms);
 }
@@ -136,13 +136,13 @@ test "a clock that steps back does not stop the engine" {
     defer case.deinit();
     const world = &case.shop.world;
     world.now_ms = 10 * hour_ms;
-    try case.poll_until(.done, 1);
+    try case.poll_until(.completed, 1);
     case.poll_for(10);
     world.now_ms -= hour_ms;
     var start = case.shop.backing.inner.start(.{ .kind = Count.kind, .id = id(2), .version = 1, .input = "{\"steps\":1}", .now_ms = world.now_ms });
     _ = try start.wait_poll().?;
     const start_ms = world.now_ms;
-    try case.poll_until(.done, 2);
+    try case.poll_until(.completed, 2);
     try std.testing.expect(world.now_ms - start_ms < 2 * limits.storage_poll_interval_ms);
 }
 
@@ -153,10 +153,10 @@ test "a lease renewal that fails once does not lose the workflow" {
     const world = &case.shop.world;
     world.answer = .hangs;
     try case.poll_until(.claimed, 1);
-    case.poll_for(limits.lease_renew_ms / 2);
+    case.poll_for(limits.lease_renew_interval_ms / 2);
     world.fuse = .{ .left = 0, .only_fails = true };
     case.poll_for(3 * limits.lease_ms);
     try std.testing.expectEqual(1, world.events.get(.storage_failed));
-    try std.testing.expectEqual(0, world.events.get(.lost));
+    try std.testing.expectEqual(0, world.events.get(.lease_lost));
     try std.testing.expectEqual(1, (try case.shop.saved(Count, id(1))).fence);
 }

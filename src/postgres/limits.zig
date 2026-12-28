@@ -2,7 +2,7 @@
 
 /// The kinds and versions that one engine can run. They go into one request, so a program with a hundred of them
 /// gives its client more `request_bytes`. If not, each claim ends with `RequestTooLarge`.
-pub const known_max: usize = 256;
+pub const registered_workflows_max: usize = 256;
 
 /// How long one query may take, with the wait for a connection. It is well under the lease of 30 seconds, so a
 /// process that gets no answer to a lease renewal can ask again.

@@ -65,7 +65,7 @@ pub const Backing = struct {
     }
 };
 
-const Head = struct { fence: u64, due_ms: u64, attempts: u32, last_error: []const u8, ending: ?hormiga.storage.Ending, outcome: []const u8, input: []const u8 };
+const Head = struct { fence: u64, due_ms: u64, failed_attempts: u32, last_error: []const u8, ending: ?hormiga.storage.Ending, outcome: []const u8, input: []const u8 };
 
 /// Reads the object with Zig's own JSON, so a fault of the storage's reader cannot hide here.
 pub fn read(text: []const u8) !Saved {
@@ -79,15 +79,15 @@ pub fn read(text: []const u8) !Saved {
         .outcome = hormiga.storage.Json.from(head.outcome).?,
         .fence = head.fence,
         .due_ms = head.due_ms,
-        .attempts = head.attempts,
+        .failed_attempts = head.failed_attempts,
         .last_error = .cut(head.last_error),
         .step_count = 0,
-        .has_refusal = false,
+        .has_failed_step = false,
     };
     while (lines.next()) |line| {
         if (line.len == 0) continue;
         saved.step_count += 1;
-        if (std.mem.find(u8, line, "\"ending\":\"refused\"") != null) saved.has_refusal = true;
+        if (std.mem.find(u8, line, "\"ending\":\"failed\"") != null) saved.has_failed_step = true;
     }
     return saved;
 }

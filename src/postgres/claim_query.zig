@@ -20,8 +20,8 @@ pub fn Claim(comptime Client: type, comptime ClientQueries: type) type {
         options: trompa_rotor.RequestOptions,
         request: storage.ClaimRequest,
         record: *storage.Record,
-        kinds: [limits.known_max][]const u8 = undefined,
-        versions: [limits.known_max]i64 = undefined,
+        kinds: [limits.registered_workflows_max][]const u8 = undefined,
+        versions: [limits.registered_workflows_max]i64 = undefined,
         query: union(enum) { new, workflow: Workflow, steps: Steps, next_due: NextDue } = .new,
 
         const Workflow = ClientQueries.One(statements.ClaimWorkflow, rows.Head, head);
@@ -75,15 +75,15 @@ fn poll(claim: anytype) ?@TypeOf(claim.*).WaitResult {
 
 /// The arrays lie in the claim, which does not move after its first poll.
 fn ask_workflow(claim: anytype) void {
-    const known = claim.request.known;
-    std.debug.assert(known.len <= limits.known_max);
-    for (known, claim.kinds[0..known.len], claim.versions[0..known.len]) |name, *kind, *version| {
+    const registered = claim.request.registered_workflows;
+    std.debug.assert(registered.len <= limits.registered_workflows_max);
+    for (registered, claim.kinds[0..registered.len], claim.versions[0..registered.len]) |name, *kind, *version| {
         kind.* = name.kind;
         version.* = name.version;
     }
     claim.query = .{ .workflow = .init(claim.client, .{
-        .kinds = claim.kinds[0..known.len],
-        .versions = claim.versions[0..known.len],
+        .kinds = claim.kinds[0..registered.len],
+        .versions = claim.versions[0..registered.len],
         .now = rows.timestamp(claim.request.now_ms),
         .lease_until = rows.timestamp(claim.request.lease_until_ms),
     }, claim.options) };
@@ -114,7 +114,7 @@ fn ask_steps(claim: anytype) void {
 }
 
 fn ask_next_due(claim: anytype) void {
-    const count = claim.request.known.len;
+    const count = claim.request.registered_workflows.len;
     claim.query = .{ .next_due = .init(claim.client, .{
         .kinds = claim.kinds[0..count],
         .versions = claim.versions[0..count],

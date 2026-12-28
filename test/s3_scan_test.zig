@@ -17,7 +17,7 @@ var record: hormiga.storage.Record = undefined;
 
 fn start_many(case: *Case, count: u32) !void {
     for (0..count) |index| {
-        const new: hormiga.storage.New = .{ .kind = kind, .id = id(@intCast(index + 1)), .version = 1, .input = "{}", .now_ms = 10 };
+        const new: hormiga.storage.StartRequest = .{ .kind = kind, .id = id(@intCast(index + 1)), .version = 1, .input = "{}", .now_ms = 10 };
         try std.testing.expectEqual(.started, try case.contract().wait(case.process.storage.start(new)));
     }
 }
@@ -142,7 +142,7 @@ test "a workflow that waits for a new try where the scan has already been is fou
     const first: hormiga.storage.Lease = .{ .kind = kind, .id = record.id, .fence = record.fence };
     for (1..100) |_| try std.testing.expectEqual(.claimed, try contract.claim(10, &record));
     try std.testing.expectEqual(hormiga.storage.Claimed{ .none_due = 20 }, try case.contract().claim_once(20, &record, false));
-    const next_try: hormiga.storage.Retry = .{ .due_ms = 20, .waits = 1, .attempts = 1, .last_error = "" };
+    const next_try: hormiga.storage.Retry = .{ .due_ms = 20, .retries = 1, .failed_attempts = 1, .last_error = "" };
     try std.testing.expectEqual(.held, try contract.wait(case.process.storage.retry(first, next_try)));
     try std.testing.expectEqual(.claimed, try contract.claim(20, &record));
     try std.testing.expectEqual(first.id, record.id);

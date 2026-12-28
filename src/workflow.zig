@@ -61,7 +61,7 @@ pub fn Workflow(comptime kind_name: []const u8, comptime version_number: u32, co
         fn poll(memory: *anyopaque, progress: *Progress, outcome: *storage.Json) ?anyerror!storage.Ending {
             const self: *Self = @ptrCast(@alignCast(memory));
             const result = self.call.wait_poll() orelse return null;
-            return value.write_answer(Run.Refusal, Result, result, outcome, progress.features);
+            return value.write_answer(Run.TerminalError, Result, result, outcome, progress.features);
         }
 
         fn stop(memory: *anyopaque) void {

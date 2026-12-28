@@ -68,7 +68,7 @@ test "a claim that fails is tried again soon, also when an idle engine polls rar
     _ = try shop.start(&engine, Count, id(1), .{ .steps = 1 });
     shop.world.fuse = .{ .left = 0, .only_fails = true };
     const start_ms = shop.world.now_ms;
-    try shop.round_until(&engine, .done, 1);
+    try shop.round_until(&engine, .completed, 1);
     try std.testing.expectEqual(1, shop.world.events.get(.storage_failed));
     try std.testing.expect(shop.world.now_ms - start_ms < 10_000);
 }

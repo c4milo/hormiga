@@ -23,13 +23,13 @@ pub const Workflow = struct {
     input: storage.Json,
     /// Null until the workflow ends.
     ending: ?storage.Ending,
-    /// The result, or the name of the refusal.
+    /// The result, or the name of the terminal error.
     outcome: storage.Json,
     fence: u64,
     /// When a process may claim it: the next try, or the end of the lease of the process that has it.
     due_ms: u64,
-    waits: u32,
-    attempts: u32,
+    retries: u32,
+    failed_attempts: u32,
     last_step_ms: u64,
     last_error: storage.ErrorName,
 };
@@ -63,7 +63,7 @@ pub const Memory = struct {
         memory.* = undefined;
     }
 
-    pub fn start(memory: *Memory, new: storage.New) Call(apply_start) {
+    pub fn start(memory: *Memory, new: storage.StartRequest) Call(apply_start) {
         return .{ .memory = memory, .arguments = new };
     }
 
@@ -114,7 +114,7 @@ pub const Memory = struct {
         return if (workflow.ending == null and workflow.fence == lease.fence) index else null;
     }
 
-    fn apply_start(memory: *Memory, new: storage.New) Error!storage.Started {
+    fn apply_start(memory: *Memory, new: storage.StartRequest) Error!storage.Started {
         if (memory.index_of(new.kind, new.id) != null) return .exists;
         if (memory.workflow_count == memory.workflows.len) return error.NoSpaceLeft;
         memory.workflows[memory.workflow_count] = .{
@@ -126,8 +126,8 @@ pub const Memory = struct {
             .outcome = .{},
             .fence = 0,
             .due_ms = new.now_ms,
-            .waits = 0,
-            .attempts = 0,
+            .retries = 0,
+            .failed_attempts = 0,
             .last_step_ms = new.now_ms,
             .last_error = .{},
         };
@@ -137,7 +137,7 @@ pub const Memory = struct {
 
     fn apply_claim(memory: *Memory, arguments: ClaimArguments) Error!storage.Claimed {
         const request, const record = arguments;
-        const index = memory.first_due(request.known) orelse return .{ .none_due = null };
+        const index = memory.first_due(request.registered_workflows) orelse return .{ .none_due = null };
         const workflow = &memory.workflows[index];
         if (workflow.due_ms > request.now_ms) return .{ .none_due = workflow.due_ms };
         workflow.fence += 1;
@@ -147,8 +147,8 @@ pub const Memory = struct {
         record.version = workflow.version;
         record.fence = workflow.fence;
         record.input = workflow.input;
-        record.waits = workflow.waits;
-        record.attempts = workflow.attempts;
+        record.retries = workflow.retries;
+        record.failed_attempts = workflow.failed_attempts;
         record.last_step_ms = workflow.last_step_ms;
         record.last_error = workflow.last_error;
         record.step_count = 0;
@@ -160,17 +160,17 @@ pub const Memory = struct {
         return .claimed;
     }
 
-    fn first_due(memory: *const Memory, known: []const storage.Known) ?usize {
+    fn first_due(memory: *const Memory, registered: []const storage.RegisteredWorkflow) ?usize {
         var first: ?usize = null;
         for (memory.workflows[0..memory.workflow_count], 0..) |*workflow, index| {
-            if (workflow.ending != null or !is_known(workflow, known)) continue;
+            if (workflow.ending != null or !is_registered(workflow, registered)) continue;
             if (first == null or workflow.due_ms < memory.workflows[first.?].due_ms) first = index;
         }
         return first;
     }
 
-    fn is_known(workflow: *const Workflow, known: []const storage.Known) bool {
-        for (known) |name| {
+    fn is_registered(workflow: *const Workflow, registered: []const storage.RegisteredWorkflow) bool {
+        for (registered) |name| {
             if (workflow.version == name.version and std.mem.eql(u8, workflow.kind.slice(), name.kind)) return true;
         }
         return false;
@@ -192,30 +192,30 @@ pub const Memory = struct {
         } };
         memory.step_count += 1;
         const workflow = &memory.workflows[index];
-        workflow.waits = 0;
-        workflow.attempts = 0;
+        workflow.retries = 0;
+        workflow.failed_attempts = 0;
         workflow.last_step_ms = step.now_ms;
         workflow.last_error = .{};
         return .saved;
     }
 
-    fn apply_retry(memory: *Memory, arguments: RetryArguments) Error!storage.Held {
+    fn apply_retry(memory: *Memory, arguments: RetryArguments) Error!storage.LeaseStatus {
         const lease, const next_try = arguments;
         const workflow = &memory.workflows[memory.index_held(lease) orelse return .lost];
         workflow.due_ms = next_try.due_ms;
-        workflow.waits = next_try.waits;
-        workflow.attempts = next_try.attempts;
+        workflow.retries = next_try.retries;
+        workflow.failed_attempts = next_try.failed_attempts;
         workflow.last_error = .cut(next_try.last_error);
         return .held;
     }
 
-    fn apply_renew_lease(memory: *Memory, arguments: RenewLeaseArguments) Error!storage.Held {
+    fn apply_renew_lease(memory: *Memory, arguments: RenewLeaseArguments) Error!storage.LeaseStatus {
         const lease, const until_ms = arguments;
         memory.workflows[memory.index_held(lease) orelse return .lost].due_ms = until_ms;
         return .held;
     }
 
-    fn apply_end(memory: *Memory, arguments: EndArguments) Error!storage.Held {
+    fn apply_end(memory: *Memory, arguments: EndArguments) Error!storage.LeaseStatus {
         const lease, const ended = arguments;
         const workflow = &memory.workflows[memory.index_held(lease) orelse return .lost];
         workflow.ending = ended.ending;

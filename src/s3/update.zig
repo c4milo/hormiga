@@ -102,7 +102,7 @@ pub const Update = struct {
 
 /// The writes that save no step.
 pub const Hold = struct {
-    pub const Answer = storage.Held;
+    pub const Answer = storage.LeaseStatus;
 
     update: Update,
 
@@ -119,15 +119,15 @@ pub const Hold = struct {
 fn change_head(head: *Head, change: *const Change) void {
     switch (change.*) {
         .save_step => |step| {
-            head.waits = 0;
-            head.attempts = 0;
+            head.retries = 0;
+            head.failed_attempts = 0;
             head.last_error = "";
             head.last_step_ms = step.now_ms;
         },
         .retry => |next_try| {
             head.due_ms = next_try.due_ms;
-            head.waits = next_try.waits;
-            head.attempts = next_try.attempts;
+            head.retries = next_try.retries;
+            head.failed_attempts = next_try.failed_attempts;
             head.last_error = next_try.last_error;
         },
         .renew_lease => |until_ms| head.due_ms = until_ms,

@@ -14,7 +14,7 @@ const second = &programs.second;
 const gpa = std.testing.allocator;
 
 const kind = "ship order";
-const known = [_]storage.Known{.{ .kind = kind, .version = 1 }};
+const registered = [_]storage.RegisteredWorkflow{.{ .kind = kind, .version = 1 }};
 /// The trigger holds up the write to this workflow alone.
 const slow_id: hormiga.Uuid = .nil;
 const other_id: hormiga.Uuid = .{ .bytes = @splat(7) };
@@ -54,11 +54,11 @@ fn start(of: *Storage, id: hormiga.Uuid, now_ms: u64) !void {
 }
 
 fn request_at(now_ms: u64) storage.ClaimRequest {
-    return .{ .known = &known, .now_ms = now_ms, .lease_until_ms = now_ms + 100 };
+    return .{ .registered_workflows = &registered, .now_ms = now_ms, .lease_until_ms = now_ms + 100 };
 }
 
 fn charged(now_ms: u64) storage.Step {
-    return .{ .name = "charge", .id = null, .ending = .done, .text = "1", .now_ms = now_ms };
+    return .{ .name = "charge", .id = null, .ending = .completed, .text = "1", .now_ms = now_ms };
 }
 
 fn is_asleep(row: *const test_queries.FindSleeper.Row) bool {
@@ -220,7 +220,7 @@ test "the largest workflow comes back whole" {
     const name = "n" ** hormiga.limits.step_name_bytes_max;
     for (0..hormiga.limits.steps_max) |index| {
         const id: hormiga.Uuid = .{ .bytes = @splat(@intCast(index)) };
-        var save = storages[0].save_step(records[0].lease(), .{ .name = name, .id = id, .ending = .done, .text = text, .now_ms = 20 });
+        var save = storages[0].save_step(records[0].lease(), .{ .name = name, .id = id, .ending = .completed, .text = text, .now_ms = 20 });
         try std.testing.expectEqual(.saved, try finish(first, &save));
     }
     var next = storages[1].claim(request_at(200), &records[1]);

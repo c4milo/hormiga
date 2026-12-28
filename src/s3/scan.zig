@@ -129,7 +129,7 @@ pub const Claim = struct {
             const key = keys.unfinished(&buffer, exchange.store.prefix, name);
             if (scan.is_over_at(key)) return try claim.end_scan();
             scan.after.set(key);
-            if (!claim.is_known(name.kind.slice(), null)) continue;
+            if (!claim.is_registered(name.kind.slice(), null)) continue;
             claim.name = name.*;
             claim.tries = 0;
             claim.get(exchange);
@@ -169,9 +169,9 @@ pub const Claim = struct {
     }
 
     /// Without a version, whether this process knows any version of the kind.
-    fn is_known(claim: *const Claim, kind: []const u8, version: ?u32) bool {
-        for (claim.request.known) |known| {
-            if (std.mem.eql(u8, known.kind, kind) and known.version == (version orelse known.version)) return true;
+    fn is_registered(claim: *const Claim, kind: []const u8, version: ?u32) bool {
+        for (claim.request.registered_workflows) |registered| {
+            if (std.mem.eql(u8, registered.kind, kind) and registered.version == (version orelse registered.version)) return true;
         }
         return false;
     }
@@ -201,7 +201,7 @@ pub const Claim = struct {
         const is_ours = std.mem.eql(u8, head.write_id, &write_id);
         if (!is_ours) {
             if (head.ending != null) return .ended;
-            if (!claim.is_known(claim.name.kind.slice(), head.version)) return .other;
+            if (!claim.is_registered(claim.name.kind.slice(), head.version)) return .other;
             if (head.due_ms > claim.request.now_ms) {
                 claim.note_due(head.due_ms);
                 return .other;
@@ -237,8 +237,8 @@ fn write_record(record: *storage.Record, name: *const Name, head: *const Head, s
     record.version = head.version;
     record.fence = head.fence;
     record.input = storage.Json.from(head.input).?;
-    record.waits = head.waits;
-    record.attempts = head.attempts;
+    record.retries = head.retries;
+    record.failed_attempts = head.failed_attempts;
     record.last_step_ms = head.last_step_ms;
     record.last_error = storage.ErrorName.from(head.last_error).?;
     record.step_count = 0;
