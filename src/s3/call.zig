@@ -39,15 +39,8 @@ pub const Shared = struct {
     }
 };
 
-/// A workflow that is now due can lie behind the round.
-fn update_round(shared: *Shared, work: anytype, answer: anytype) void {
-    if (!@hasDecl(@TypeOf(work.*), "makes_due")) return;
-    if (work.makes_due(answer)) shared.round.restart();
-}
-
 /// A thing to wait for. `Work` has an `Answer`, a `begin` that sends the first request, and a `go_on` that takes each
-/// answer of the store. `go_on` gives null when it sent another request. `makes_due` says that a workflow can now be due
-/// behind the round of the looks.
+/// answer of the store. `go_on` gives null when it sent another request.
 pub fn Call(comptime Work: type) type {
     return struct {
         const Self = @This();
@@ -68,9 +61,7 @@ pub fn Call(comptime Work: type) type {
             for (0..limits.requests_per_poll_max) |_| {
                 const answer = exchange.poll() orelse return null;
                 const result = call.work.go_on(exchange, answer) catch |err| return call.end(err);
-                const found = result orelse continue;
-                update_round(call.shared, &call.work, found);
-                return call.end(found);
+                if (result) |found| return call.end(found);
             }
             return null;
         }

@@ -35,6 +35,8 @@ pub const page_keys_max: usize = 100;
 /// After this many requests, a `take` goes on to no other workflow. The write that takes one, and its new tries, can
 /// still follow. The lease starts with the first request, so most of it must be left after the last.
 pub const take_requests_max: u32 = 32;
+/// After the store refused a request for a workflow that can be due, the time until a look reads it again.
+pub const refused_retry_ms: u64 = 60_000;
 /// The listings of one look for an abandoned workflow. It does not see the unfinished workflows after them.
 pub const abandoned_pages_max: usize = 100;
 

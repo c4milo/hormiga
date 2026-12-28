@@ -20,6 +20,8 @@ pub const Scheduler = struct {
     filled: usize = 0,
     lease_until_ms: u64 = 0,
     look_at_ms: u64 = 0,
+    /// No start, wake or new due time asked for a look since the last one began.
+    is_continued: bool = false,
     /// How often an idle engine looks for work.
     look_ms: u64,
 
@@ -45,9 +47,10 @@ pub const Scheduler = struct {
         return @max(next_ms, now_ms);
     }
 
-    /// Looks for work at this time, or before it.
+    /// Looks for work at this time, or before it. A workflow is due then that the last look did not know of.
     pub fn look_by(scheduler: *Scheduler, at_ms: u64) void {
-        scheduler.look_at_ms = @min(scheduler.look_at_ms, at_ms);
+        scheduler.put_off(at_ms);
+        scheduler.is_continued = false;
     }
 
     fn free_execution(scheduler: *const Scheduler) ?usize {
@@ -65,26 +68,28 @@ pub const Scheduler = struct {
             const answer = scheduler.take.poll() orelse return;
             const taken = answer catch |err| {
                 // The next due time is not known now, so a long `look_ms` could make a workflow late.
-                scheduler.look_by(now_ms + @min(scheduler.look_ms, limits.look_ms));
+                scheduler.put_off(now_ms + @min(scheduler.look_ms, limits.look_ms));
                 return scheduler.emit_failure(err);
             };
             switch (taken) {
                 .taken => {
-                    scheduler.look_by(now_ms);
+                    scheduler.put_off(now_ms);
                     const execution = &scheduler.executions[scheduler.filled];
                     execution.begin(scheduler.job_of(&execution.record), now_ms, scheduler.lease_until_ms);
                 },
-                .nothing => |due_ms| {
-                    scheduler.look_by(now_ms + scheduler.look_ms);
-                    return scheduler.look_by(@max(due_ms orelse return, now_ms));
-                },
+                .nothing => |due_ms| return scheduler.put_off(@min(due_ms orelse std.math.maxInt(u64), now_ms + scheduler.look_ms)),
             }
         }
     }
 
+    /// Sets the latest time of the next look, which can go on where the last one ended.
+    fn put_off(scheduler: *Scheduler, at_ms: u64) void {
+        scheduler.look_at_ms = @min(scheduler.look_at_ms, at_ms);
+    }
+
     fn begin_take(scheduler: *Scheduler, now_ms: u64) bool {
         // A clock that steps back must not put the look off.
-        scheduler.look_by(now_ms + scheduler.look_ms);
+        scheduler.put_off(now_ms + scheduler.look_ms);
         if (scheduler.shared.stopping or now_ms < scheduler.look_at_ms) return false;
         scheduler.filled = scheduler.free_execution() orelse return false;
         scheduler.lease_until_ms = now_ms + limits.lease_ms;
@@ -94,7 +99,9 @@ pub const Scheduler = struct {
             .known = scheduler.known,
             .now_ms = now_ms,
             .lease_until_ms = scheduler.lease_until_ms,
+            .is_continued = scheduler.is_continued,
         }, &scheduler.executions[scheduler.filled].record });
+        scheduler.is_continued = true;
         return true;
     }
 

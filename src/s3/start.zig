@@ -34,8 +34,8 @@ pub const Start = struct {
         switch (start.sent) {
             .get => {
                 if (answer == .done) return try start.started(exchange);
-                // The object is larger than any that hormiga writes, but it is there.
-                if (answer == .too_large) return .exists;
+                // Hormiga cannot read the object, but it is there.
+                if (answer == .malformed) return .exists;
                 start.sent = .put_mark;
                 exchange.put_mark(&start.name, start.new.now_ms);
             },
@@ -59,10 +59,6 @@ pub const Start = struct {
         var strings: document_module.Strings = undefined;
         const head = try exchange.read_head(&strings);
         return if (std.mem.eql(u8, head.start_id, &start.write_id.write_text())) .started else .exists;
-    }
-
-    pub fn makes_due(_: *const Start, answer: Answer) bool {
-        return answer == .started;
     }
 
     fn put(start: *Start, exchange: *Exchange) Error!void {

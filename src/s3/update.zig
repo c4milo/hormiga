@@ -50,12 +50,12 @@ pub const Update = struct {
                 .done => update.apply(exchange),
                 .absent => .lost,
                 .unavailable => update.try_again(exchange),
-                .too_large, .conflict, .refused => exchange_module.error_of(answer),
+                .malformed, .conflict, .refused => exchange_module.error_of(answer),
             },
             .put => switch (answer) {
                 .done => update.finish(exchange),
                 // Another write was first, or this one was and its answer is lost. Read the object again to know which.
-                .absent, .conflict, .unavailable, .too_large => update.try_again(exchange),
+                .absent, .conflict, .unavailable, .malformed => update.try_again(exchange),
                 .refused => error.StoreRefused,
             },
             // The workflow has ended, whatever the store says. The next look deletes a mark that is still there.
@@ -113,11 +113,6 @@ pub const Hold = struct {
     pub fn go_on(hold: *Hold, exchange: *Exchange, answer: exchange_module.Answer) Error!?Answer {
         const saved = try hold.update.go_on(exchange, answer) orelse return null;
         return if (saved == .lost) .lost else .held;
-    }
-
-    /// The round knows the end of the lease as the due time, and the next try is before it.
-    pub fn makes_due(hold: *const Hold, answer: Answer) bool {
-        return answer == .held and hold.update.change == .retry;
     }
 };
 

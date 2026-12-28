@@ -17,6 +17,8 @@ pub fn FragileStorage(comptime Inner: type) type {
         /// How long each call takes, on the clock of the world. The work is done at the end of it.
         delays_ms: std.enums.EnumArray(Operation, u64) = .initFill(0),
         calls: std.enums.EnumArray(Operation, u32) = .initFill(0),
+        /// What the last look said.
+        is_continued: bool = false,
 
         pub const Error = Inner.Error || error{ConnectionLost};
 
@@ -25,6 +27,7 @@ pub fn FragileStorage(comptime Inner: type) type {
         }
 
         pub fn take(self: *Self, look: storage.Look, record: *storage.Record) Call(.take, storage.Taken) {
+            self.is_continued = look.is_continued;
             return .{ .storage = self, .call = self.inner.take(look, record) };
         }
 

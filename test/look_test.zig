@@ -72,3 +72,22 @@ test "a look that fails is tried again soon, also when an idle engine looks rare
     try std.testing.expectEqual(1, shop.world.events.get(.storage_failed));
     try std.testing.expect(shop.world.now_ms - start_ms < 10_000);
 }
+
+test "a look goes on where the last one ended, except after a start or a wake" {
+    var shop: Shop = undefined;
+    try shop.init();
+    defer shop.deinit();
+    var engine = try open(&shop);
+    defer engine.deinit(gpa);
+    const world = &shop.world;
+    _ = try sleep_until(&shop, &engine, world.now_ms + 3 * look_ms);
+    try std.testing.expect(shop.storage.is_continued);
+    engine.wake();
+    _ = engine.poll(world.now_ms);
+    try std.testing.expect(!shop.storage.is_continued);
+    _ = try sleep_until(&shop, &engine, world.now_ms + 2 * look_ms);
+    try std.testing.expect(shop.storage.is_continued);
+    _ = try shop.start(&engine, Count, id(1), .{ .steps = 1 });
+    _ = engine.poll(world.now_ms);
+    try std.testing.expect(!shop.storage.is_continued);
+}

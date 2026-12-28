@@ -89,6 +89,10 @@ pub const Look = struct {
     now_ms: u64,
     /// The end of the lease of what is taken.
     lease_until_ms: u64,
+    /// The engine knows of no workflow that became due since the last look began, so a storage that needs several looks to
+    /// see each workflow can go on where that look ended. If this is false, it must see each workflow again before it gives
+    /// a later due time. A storage that sees each workflow in one look can ignore it.
+    is_continued: bool = false,
 };
 
 pub const Taken = union(enum) {
