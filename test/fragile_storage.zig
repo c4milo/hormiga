@@ -6,7 +6,7 @@ const world_module = @import("world");
 const World = world_module.World;
 const storage = hormiga.storage;
 
-pub const Operation = enum { start, take, save_step, retry, renew_lease, end, find_abandoned };
+pub const Operation = enum { start, take, save_step, retry, renew_lease, end, find_abandoned, find_status };
 
 pub fn FragileStorage(comptime Inner: type) type {
     return struct {
@@ -46,6 +46,10 @@ pub fn FragileStorage(comptime Inner: type) type {
 
         pub fn find_abandoned(self: *Self, due_before_ms: u64) Call(.find_abandoned, ?storage.Abandoned) {
             return .{ .storage = self, .call = self.inner.find_abandoned(due_before_ms) };
+        }
+
+        pub fn find_status(self: *Self, wanted: storage.Find) Call(.find_status, storage.Status) {
+            return .{ .storage = self, .call = self.inner.find_status(wanted) };
         }
 
         fn Call(comptime operation: Operation, comptime Answer: type) type {

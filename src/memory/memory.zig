@@ -91,6 +91,10 @@ pub const Memory = struct {
         return .{ .memory = memory, .arguments = due_before_ms };
     }
 
+    pub fn find_status(memory: *Memory, wanted: storage.Find) Call(apply_find_status) {
+        return .{ .memory = memory, .arguments = wanted };
+    }
+
     /// The workflow with this kind and ID, as it is saved now. It is valid until the next change.
     pub fn find(memory: *const Memory, kind: []const u8, id: Uuid) ?*const Workflow {
         return &memory.workflows[memory.index_of(kind, id) orelse return null];
@@ -227,6 +231,12 @@ pub const Memory = struct {
         }
         const workflow = oldest orelse return null;
         return .{ .kind = workflow.kind, .id = workflow.id, .version = workflow.version, .due_ms = workflow.due_ms };
+    }
+
+    fn apply_find_status(memory: *Memory, wanted: storage.Find) Error!storage.Status {
+        const workflow = memory.find(wanted.kind, wanted.id) orelse return .absent;
+        const ending = workflow.ending orelse return .unfinished;
+        return .{ .ended = .{ .ending = ending, .text = workflow.outcome } };
     }
 };
 

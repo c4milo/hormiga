@@ -16,6 +16,7 @@
 //!   renew_lease    An old fence is refused.
 //!   end            Once, and an old fence is refused.
 //!   find_abandoned Gives the workflow that has been due for the longest time. Changes nothing.
+//!   find_status    Gives the text of `end` once the workflow has ended. Changes nothing.
 //! A fence never goes back. An ended workflow is never taken, and refuses each later write.
 const std = @import("std");
 const stdx = @import("stdx");
@@ -124,6 +125,18 @@ pub const End = struct { ending: Ending, text: []const u8, now_ms: u64 };
 
 pub const Abandoned = struct { kind: Kind, id: Uuid, version: u32, due_ms: u64 };
 
+pub const Find = struct { kind: []const u8, id: Uuid, now_ms: u64 };
+
+/// How a workflow ended, as `end` saved it.
+pub const Outcome = struct { ending: Ending, text: Json };
+
+pub const Status = union(enum) {
+    /// No workflow has this kind and ID.
+    absent,
+    unfinished,
+    ended: Outcome,
+};
+
 /// A finished step, as `take` gives it.
 pub const StepRecord = struct {
     name: StepName,
@@ -170,6 +183,7 @@ pub fn check(comptime Storage: type) void {
         .{ "renew_lease", Held },
         .{ "end", Held },
         .{ "find_abandoned", ?Abandoned },
+        .{ "find_status", Status },
     };
     for (calls) |call| {
         const name, const Answer = call;

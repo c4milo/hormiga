@@ -58,9 +58,15 @@ pub const FindAbandonedWorkflow = Statement(
     struct { kind: []const u8, id: Uuid, version: i64, due: Timestamp },
 );
 
+pub const FindStatus = Statement(
+    "find_status",
+    struct { kind: []const u8, id: Uuid },
+    struct { is_ended: bool, result: ?Json, refusal: ?[]const u8 },
+);
+
 pub const all = [_]type{
     StartWorkflow, TakeWorkflow, ListSteps,   FindNextDue,           SaveStep,
-    RetryWorkflow, RenewLease,   EndWorkflow, FindAbandonedWorkflow,
+    RetryWorkflow, RenewLease,   EndWorkflow, FindAbandonedWorkflow, FindStatus,
 };
 
 /// The statement of the file `file_name` in `sql/`.
