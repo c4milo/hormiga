@@ -34,8 +34,9 @@ pub fn build(b: *std.Build) void {
     hormiga.addImport("stdx", stdx.module("stdx"));
 
     // Null until Zig has fetched trompa or colibri. Zig then runs `build` again.
-    const postgres_module = if (has_postgres) postgres.add(b, hormiga, target, optimize) orelse return else null;
-    const s3_module = if (has_s3) s3.add(b, hormiga, stdx.module("stdx"), target, optimize) orelse return else null;
+    const postgres_module = if (has_postgres) postgres.add(b, hormiga, target, optimize) else null;
+    const s3_module = if (has_s3) s3.add(b, hormiga, stdx.module("stdx"), target, optimize) else null;
+    if (has_postgres != (postgres_module != null) or has_s3 != (s3_module != null)) return;
 
     // The rest is for hormiga alone: a program that depends on it fetches no tool.
     if (!is_root(b)) return;

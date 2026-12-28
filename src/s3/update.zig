@@ -2,7 +2,6 @@
 //! changed it in between.
 const std = @import("std");
 const hormiga = @import("hormiga");
-const limits = @import("limits.zig");
 const keys = @import("keys.zig");
 const document_module = @import("document.zig");
 const exchange_module = @import("exchange.zig");
@@ -51,12 +50,11 @@ pub const Update = struct {
                 .done => update.apply(exchange),
                 .absent => .lost,
                 .unavailable => update.try_again(exchange),
-                .too_large => error.Malformed,
-                .conflict, .refused => error.StoreRefused,
+                .too_large, .conflict, .refused => exchange_module.error_of(answer),
             },
             .put => switch (answer) {
                 .done => update.finish(exchange),
-                // Another write was first, or this one was and its answer is lost. The object tells.
+                // Another write was first, or this one was and its answer is lost. Read the object again to know which.
                 .absent, .conflict, .unavailable, .too_large => update.try_again(exchange),
                 .refused => error.StoreRefused,
             },
@@ -66,8 +64,7 @@ pub const Update = struct {
     }
 
     fn try_again(update: *Update, exchange: *Exchange) Error!?Answer {
-        update.tries += 1;
-        if (update.tries == limits.tries_max) return error.StoreUnavailable;
+        try exchange_module.count_try(&update.tries);
         update.begin(exchange);
         return null;
     }
@@ -84,7 +81,7 @@ pub const Update = struct {
         const features = exchange.store.features();
         const document = &exchange.document;
         var strings: document_module.Strings = undefined;
-        var head = try document.read_head(exchange.received().len, &strings, features);
+        var head = try exchange.read_head(&strings);
         const write_id = update.write_id.write_text();
         if (std.mem.eql(u8, head.write_id, &write_id)) return update.finish(exchange);
         if (head.ending != null or head.fence != update.fence) return .lost;
@@ -116,6 +113,11 @@ pub const Hold = struct {
     pub fn go_on(hold: *Hold, exchange: *Exchange, answer: exchange_module.Answer) Error!?Answer {
         const saved = try hold.update.go_on(exchange, answer) orelse return null;
         return if (saved == .lost) .lost else .held;
+    }
+
+    /// The round knows the end of the lease as the due time, and the next try is before it.
+    pub fn makes_due(hold: *const Hold, answer: Answer) bool {
+        return answer == .held and hold.update.change == .retry;
     }
 };
 

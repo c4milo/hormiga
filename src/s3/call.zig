@@ -4,6 +4,7 @@ const std = @import("std");
 const hormiga = @import("hormiga");
 const limits = @import("limits.zig");
 const exchange_module = @import("exchange.zig");
+const Round = @import("look.zig").Round;
 
 const Error = exchange_module.Error;
 const Exchange = exchange_module.Exchange;
@@ -14,8 +15,9 @@ pub const Shared = struct {
     exchanges: []Exchange,
     seed: u64,
     writes: u64 = 0,
+    round: Round = .{},
 
-    /// Null while each exchange has a call. A call holds one alone, so it goes back in bounded time.
+    /// Null while each exchange has a call. No call waits for a second exchange while it holds one, so each comes free.
     fn acquire(shared: *Shared) ?*Exchange {
         for (shared.exchanges) |*exchange| {
             if (exchange.is_taken) continue;
@@ -37,8 +39,15 @@ pub const Shared = struct {
     }
 };
 
+/// A workflow that is now due can lie behind the round.
+fn update_round(shared: *Shared, work: anytype, answer: anytype) void {
+    if (!@hasDecl(@TypeOf(work.*), "makes_due")) return;
+    if (work.makes_due(answer)) shared.round.restart();
+}
+
 /// A thing to wait for. `Work` has an `Answer`, a `begin` that sends the first request, and a `go_on` that takes each
-/// answer of the store. `go_on` gives null when it sent another request.
+/// answer of the store. `go_on` gives null when it sent another request. `makes_due` says that a workflow can now be due
+/// behind the round of the looks.
 pub fn Call(comptime Work: type) type {
     return struct {
         const Self = @This();
@@ -59,7 +68,9 @@ pub fn Call(comptime Work: type) type {
             for (0..limits.requests_per_poll_max) |_| {
                 const answer = exchange.poll() orelse return null;
                 const result = call.work.go_on(exchange, answer) catch |err| return call.end(err);
-                if (result) |found| return call.end(found);
+                const found = result orelse continue;
+                update_round(call.shared, &call.work, found);
+                return call.end(found);
             }
             return null;
         }
@@ -70,7 +81,10 @@ pub fn Call(comptime Work: type) type {
             return result;
         }
 
-        /// The call goes on to its end, which the timeouts of the client bound. A write on its way cannot be taken back.
-        pub fn wait_stop(_: *Self) void {}
+        /// Only `FindAbandoned` ends early, because it can read each unfinished workflow. The other calls have a limited
+        /// number of requests, and the timeouts of the client bound the time of each one.
+        pub fn wait_stop(call: *Self) void {
+            if (@hasField(Work, "is_stopping")) call.work.is_stopping = true;
+        }
     };
 }

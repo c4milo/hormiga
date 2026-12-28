@@ -23,6 +23,11 @@ const clock_offset_ms = 600_000;
 var prefixes: u32 = 0;
 var record: hormiga.storage.Record = undefined;
 
+fn next_prefix(buffer: *[32]u8) ![]const u8 {
+    prefixes += 1;
+    return std.fmt.bufPrint(buffer, "test {d}/", .{prefixes});
+}
+
 fn start_ms() u64 {
     return s3_program.now_ms() - clock_offset_ms;
 }
@@ -31,40 +36,39 @@ fn settle() anyerror!void {
     return program.settle();
 }
 
-/// The storage of one process, or of two that share a client.
-const Part = struct {
+/// The storages of two processes. They share a client and a part of the bucket.
+const TwoStorages = struct {
     prefix_buffer: [32]u8,
     prefix: []const u8,
     storages: [2]Storage,
     epoch_ms: u64,
 
-    fn init(part: *Part) !void {
+    fn init(two: *TwoStorages) !void {
         try program.open();
-        prefixes += 1;
-        part.prefix = try std.fmt.bufPrint(&part.prefix_buffer, "test {d}/", .{prefixes});
-        part.epoch_ms = start_ms();
-        part.storages[0] = try part.open(s3_program.endpoint(), 1);
-        errdefer part.storages[0].deinit(gpa);
-        part.storages[1] = try part.open(s3_program.endpoint(), 2);
-        for (&part.storages, &program.storages) |*storage, *held| held.* = storage;
+        two.prefix = try next_prefix(&two.prefix_buffer);
+        two.epoch_ms = start_ms();
+        two.storages[0] = try two.open(s3_program.endpoint(), 1);
+        errdefer two.storages[0].deinit(gpa);
+        two.storages[1] = try two.open(s3_program.endpoint(), 2);
+        for (&two.storages, &program.storages) |*storage, *held| held.* = storage;
     }
 
-    fn open(part: *Part, endpoint: anytype, seed: u64) !Storage {
-        return .init(gpa, .{ .client = &program.client, .endpoint = endpoint, .prefix = part.prefix, .seed = seed, .calls_max = 4 });
+    fn open(two: *TwoStorages, endpoint: anytype, seed: u64) !Storage {
+        return .init(gpa, .{ .client = &program.client, .endpoint = endpoint, .prefix = two.prefix, .seed = seed, .calls_max = 4 });
     }
 
-    fn deinit(part: *Part) void {
+    fn deinit(two: *TwoStorages) void {
         program.settle() catch @panic("a request does not end");
         program.storages = @splat(null);
-        for (&part.storages) |*storage| storage.deinit(gpa);
+        for (&two.storages) |*storage| storage.deinit(gpa);
     }
 
-    fn contract(part: *Part) Contract {
-        return .{ .storage = &part.storages[0], .settle = settle, .epoch_ms = part.epoch_ms };
+    fn contract(two: *TwoStorages) Contract {
+        return .{ .storage = &two.storages[0], .settle = settle, .epoch_ms = two.epoch_ms };
     }
 
-    fn start(part: *Part, any_kind: []const u8, workflow_id: hormiga.Uuid, input: []const u8) !hormiga.storage.Started {
-        return part.contract().wait(part.storages[0].start(.{ .kind = any_kind, .id = workflow_id, .version = 1, .input = input, .now_ms = part.epoch_ms }));
+    fn start(two: *TwoStorages, any_kind: []const u8, workflow_id: hormiga.Uuid, input: []const u8) !hormiga.storage.Started {
+        return two.contract().wait(two.storages[0].start(.{ .kind = any_kind, .id = workflow_id, .version = 1, .input = input, .now_ms = two.epoch_ms }));
     }
 };
 
@@ -79,8 +83,7 @@ const ServerBacking = struct {
 
     pub fn init(backing: *ServerBacking) !void {
         try program.open();
-        prefixes += 1;
-        backing.prefix = try std.fmt.bufPrint(&backing.prefix_buffer, "shop {d}/", .{prefixes});
+        backing.prefix = try next_prefix(&backing.prefix_buffer);
         backing.inner = try .init(gpa, .{ .client = &program.client, .endpoint = s3_program.endpoint(), .prefix = backing.prefix, .seed = prefixes });
         program.storages[0] = &backing.inner;
     }
@@ -106,10 +109,10 @@ const ServerBacking = struct {
 const Shop = shop_module.ShopOn(ServerBacking);
 
 test "the storage in a real store holds the contract" {
-    var part: Part = undefined;
-    try part.init();
-    defer part.deinit();
-    try storage_contract.check_contract(Storage, part.contract());
+    var two: TwoStorages = undefined;
+    try two.init();
+    defer two.deinit();
+    try storage_contract.check_contract(Storage, two.contract());
 }
 
 test "a storage call that fails at each point does no harm" {
@@ -120,80 +123,65 @@ test "a refusal takes the same way after a crash at each point" {
     try crash_test.check_crash_after_refusal(Shop);
 }
 
-/// Polls the call of each process in turn, so their requests are at the store together.
-fn race(comptime Answer: type, calls: anytype) ![2]Answer {
-    var answers: [2]?Answer = @splat(null);
-    for (0..1_000) |_| {
-        for (calls, &answers) |*call, *answer| {
-            if (answer.* == null) if (call.wait_poll()) |given| {
-                answer.* = try given;
-            };
-        }
-        if (answers[0] != null and answers[1] != null) return .{ answers[0].?, answers[1].? };
-        try program.settle();
-    }
-    return error.NeverEnds;
-}
-
 test "of two processes that start or take one workflow at once, one does it" {
-    var part: Part = undefined;
-    try part.init();
-    defer part.deinit();
+    var two: TwoStorages = undefined;
+    try two.init();
+    defer two.deinit();
     const records = try gpa.create([2]hormiga.storage.Record);
     defer gpa.destroy(records);
-    const first, const second = .{ &part.storages[0], &part.storages[1] };
+    const first, const second = .{ &two.storages[0], &two.storages[1] };
     for (0..50) |round| {
         errdefer std.debug.print("round {d}\n", .{round});
-        const new: hormiga.storage.New = .{ .kind = kind, .id = id(@intCast(round)), .version = 1, .input = "{}", .now_ms = part.epoch_ms };
+        const new: hormiga.storage.New = .{ .kind = kind, .id = id(@intCast(round)), .version = 1, .input = "{}", .now_ms = two.epoch_ms };
         var starts = [_]@TypeOf(first.start(new)){ first.start(new), second.start(new) };
-        const started = try race(hormiga.storage.Started, &starts);
+        const started = try storage_contract.race(hormiga.storage.Started, &starts, settle);
         try std.testing.expect((started[0] == .started) != (started[1] == .started));
 
-        const look: hormiga.storage.Look = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = part.epoch_ms, .lease_until_ms = part.epoch_ms + 100 };
+        const look: hormiga.storage.Look = .{ .known = &.{.{ .kind = kind, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
         var takes = [_]@TypeOf(first.take(look, &records[0])){ first.take(look, &records[0]), second.take(look, &records[1]) };
-        const taken = try race(hormiga.storage.Taken, &takes);
+        const taken = try storage_contract.race(hormiga.storage.Taken, &takes, settle);
         try std.testing.expect((taken[0] == .taken) != (taken[1] == .taken));
         const winner: usize = if (taken[0] == .taken) 0 else 1;
         try std.testing.expectEqual(1, records[winner].fence);
-        const ended = try part.contract().wait(part.storages[winner].end(records[winner].lease(), .{ .ending = .done, .text = "null", .now_ms = part.epoch_ms }));
+        const ended = try two.contract().wait(two.storages[winner].end(records[winner].lease(), .{ .ending = .done, .text = "null", .now_ms = two.epoch_ms }));
         try std.testing.expectEqual(.held, ended);
     }
 }
 
 test "a look goes on after the first listing" {
     const count = 120;
-    var part: Part = undefined;
-    try part.init();
-    defer part.deinit();
-    for (0..count) |index| try std.testing.expectEqual(.started, try part.start(kind, id(@intCast(index)), "{}"));
+    var two: TwoStorages = undefined;
+    try two.init();
+    defer two.deinit();
+    for (0..count) |index| try std.testing.expectEqual(.started, try two.start(kind, id(@intCast(index)), "{}"));
     var is_taken: [count]bool = @splat(false);
     for (0..count) |_| {
-        try std.testing.expectEqual(.taken, try part.contract().take(0, &record));
+        try std.testing.expectEqual(.taken, try two.contract().take(0, &record));
         for (0..count) |index| {
             if (std.meta.eql(record.id, id(@intCast(index)))) is_taken[index] = true;
         }
     }
-    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 100 }, try part.contract().take(0, &record));
+    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 100 }, try two.contract().take(0, &record));
     for (is_taken) |taken| try std.testing.expect(taken);
 }
 
 test "a kind may have odd characters, and a workflow may reach each limit" {
     // XML escapes some of them, and a URL others.
     const odd = "a.b c+d%20&é<\"~*'(=)?#";
-    var part: Part = undefined;
-    try part.init();
-    defer part.deinit();
-    const contract = part.contract();
-    const storage = &part.storages[0];
+    var two: TwoStorages = undefined;
+    try two.init();
+    defer two.deinit();
+    const contract = two.contract();
+    const storage = &two.storages[0];
     const long = try gpa.alloc(u8, hormiga.limits.json_bytes_max);
     defer gpa.free(long);
     // Each quote takes two bytes in the object.
     @memset(long, '"');
-    try std.testing.expectEqual(.started, try part.start(odd, .nil, long));
-    const look: hormiga.storage.Look = .{ .known = &.{.{ .kind = odd, .version = 1 }}, .now_ms = part.epoch_ms, .lease_until_ms = part.epoch_ms + 100 };
+    try std.testing.expectEqual(.started, try two.start(odd, .nil, long));
+    const look: hormiga.storage.Look = .{ .known = &.{.{ .kind = odd, .version = 1 }}, .now_ms = two.epoch_ms, .lease_until_ms = two.epoch_ms + 100 };
     try std.testing.expectEqual(.taken, try contract.wait(storage.take(look, &record)));
     for (0..hormiga.limits.steps_max) |index| {
-        const step: hormiga.storage.Step = .{ .name = odd, .id = id(@intCast(index)), .ending = .done, .text = long, .now_ms = part.epoch_ms };
+        const step: hormiga.storage.Step = .{ .name = odd, .id = id(@intCast(index)), .ending = .done, .text = long, .now_ms = two.epoch_ms };
         try std.testing.expectEqual(.saved, try contract.wait(storage.save_step(record.lease(), step)));
     }
     const later: hormiga.storage.Look = .{ .known = look.known, .now_ms = look.lease_until_ms, .lease_until_ms = look.lease_until_ms + 100 };
@@ -207,16 +195,16 @@ test "a kind may have odd characters, and a workflow may reach each limit" {
 }
 
 test "a wrong secret is refused" {
-    var part: Part = undefined;
-    try part.init();
-    defer part.deinit();
+    var two: TwoStorages = undefined;
+    try two.init();
+    defer two.deinit();
     var endpoint = s3_program.endpoint();
     endpoint.secret_access_key = "another secret";
-    var refused = try part.open(endpoint, 3);
+    var refused = try two.open(endpoint, 3);
     defer refused.deinit(gpa);
     program.storages[1] = &refused;
-    defer program.storages[1] = &part.storages[1];
-    var contract = part.contract();
+    defer program.storages[1] = &two.storages[1];
+    var contract = two.contract();
     contract.storage = &refused;
     try std.testing.expectError(error.StoreRefused, contract.start(kind, 1));
     try std.testing.expectError(error.StoreRefused, contract.status(.nil));

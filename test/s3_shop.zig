@@ -6,9 +6,11 @@ const hormiga_s3 = @import("hormiga_s3");
 const stdx = @import("stdx");
 const object_store = @import("object_store.zig");
 const shop_module = @import("shop.zig");
+const storage_contract = @import("storage_contract.zig");
 
 const Client = object_store.Client;
 const Saved = shop_module.Saved;
+const Contract = storage_contract.Contract(Storage);
 const gpa = std.testing.allocator;
 
 pub const Storage = hormiga_s3.Storage(Client);
@@ -112,3 +114,35 @@ const NoRandom = struct {
         @panic("a signature drew random bytes");
     }
 };
+
+/// One process and its store, for the tests that call the storage without an engine.
+pub const Case = struct {
+    store: object_store.ObjectStore,
+    process: Process,
+
+    pub fn init(case: *Case) !void {
+        case.store = .{};
+        try case.process.init(&case.store, 1);
+        current = &case.process.client;
+    }
+
+    pub fn deinit(case: *Case) void {
+        case.process.deinit();
+        case.store.deinit();
+    }
+
+    pub fn contract(case: *Case) Contract {
+        return .{ .storage = &case.process.storage, .settle = settle };
+    }
+};
+
+/// The client that `settle` runs.
+pub var current: *object_store.Client = undefined;
+
+/// One more client, for a test with two processes.
+pub var second: ?*object_store.Client = null;
+
+pub fn settle() anyerror!void {
+    try current.turn();
+    if (second) |client| try client.turn();
+}

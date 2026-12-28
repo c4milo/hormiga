@@ -10,6 +10,8 @@ pub const kind = "ship order";
 const id_other = hormiga.Uuid.parse("0195d2c8-7a10-7c3e-9b1f-3f6a52d0c001") catch unreachable;
 /// The requests of one call are far fewer.
 const polls_max = 2_000;
+/// The looks of one round are far fewer.
+const looks_max = 100;
 const known = [_]storage.Known{.{ .kind = kind, .version = 1 }};
 
 pub fn Contract(comptime Storage: type) type {
@@ -34,13 +36,20 @@ pub fn Contract(comptime Storage: type) type {
             return self.wait(self.storage.start(.{ .kind = name, .id = .nil, .version = version, .input = "{}", .now_ms = self.epoch_ms + 10 }));
         }
 
+        /// Looks until the storage has seen each workflow, as the engine does.
         pub fn take(self: Self, now_ms: u64, record: *storage.Record) !storage.Taken {
+            for (0..looks_max) |_| {
+                const taken = try self.look(now_ms, record);
+                if (!std.meta.eql(taken, .{ .nothing = now_ms })) return taken;
+            }
+            return error.NeverEnds;
+        }
+
+        /// One look, which may not have seen each workflow.
+        pub fn look(self: Self, now_ms: u64, record: *storage.Record) !storage.Taken {
             const at_ms = self.epoch_ms + now_ms;
             const taken = try self.wait(self.storage.take(.{ .known = &known, .now_ms = at_ms, .lease_until_ms = at_ms + 100 }, record));
-            return switch (taken) {
-                .taken => .taken,
-                .nothing => |next_ms| .{ .nothing = if (next_ms) |next| next - self.epoch_ms else null },
-            };
+            return since(taken, self.epoch_ms);
         }
 
         pub fn save(self: Self, lease: storage.Lease, id: ?hormiga.Uuid, text: []const u8) !storage.Saved {
@@ -69,6 +78,20 @@ pub fn Contract(comptime Storage: type) type {
     };
 }
 
+/// Polls two calls in turn, so that their requests are on their way together.
+pub fn race(comptime Answer: type, calls: anytype, settle: *const fn () anyerror!void) ![2]Answer {
+    var answers: [2]?Answer = @splat(null);
+    for (0..polls_max) |_| {
+        for (calls, &answers) |*call, *answer| {
+            if (answer.* != null) continue;
+            answer.* = try (call.wait_poll() orelse continue);
+        }
+        if (answers[0] != null and answers[1] != null) return .{ answers[0].?, answers[1].? };
+        try settle();
+    }
+    return error.NeverEnds;
+}
+
 /// The storage holds no workflow, and has space for two workflows and two steps.
 pub fn check_contract(comptime Storage: type, contract: Contract(Storage)) !void {
     const records = try gpa.create([2]storage.Record);
@@ -86,6 +109,11 @@ pub fn check_contract(comptime Storage: type, contract: Contract(Storage)) !void
     try std.testing.expectEqual(records[0].fence + 1, records[1].fence);
     try check_old_fence(Storage, contract, records[0].lease());
     try check_new_fence(Storage, contract, &records[1], &records[0]);
+}
+
+fn since(taken: storage.Taken, epoch_ms: u64) storage.Taken {
+    if (taken == .taken) return .taken;
+    return .{ .nothing = if (taken.nothing) |next_ms| next_ms - epoch_ms else null };
 }
 
 fn settle_nothing() anyerror!void {}

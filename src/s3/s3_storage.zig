@@ -4,7 +4,6 @@ const colibri = @import("colibri");
 const hormiga = @import("hormiga");
 const call_module = @import("call.zig");
 const exchange_module = @import("exchange.zig");
-const keys = @import("keys.zig");
 const limits = @import("limits.zig");
 const look_module = @import("look.zig");
 const start_module = @import("start.zig");
@@ -20,21 +19,20 @@ pub fn Storage(comptime Client: type) type {
         const Self = @This();
 
         shared: call_module.Shared,
-        cursor: ?keys.Name = null,
 
         pub const Error = exchange_module.Error;
 
         pub const Options = struct {
             /// Its `init` can come after that of the storage, but before the first call.
             client: *Client,
-            /// The bucket, and the key that signs the requests. The program keeps its slices.
+            /// The bucket, and the access key that signs the requests. Its strings must stay valid as long as the storage.
             endpoint: colibri.s3.Endpoint,
             /// How the key of each object starts. Two programs with one bucket each have their own.
             prefix: []const u8 = "hormiga/",
             /// From a random source, and another one in each process and at each start. Two processes with one seed could
             /// both take one workflow.
             seed: u64,
-            /// The most calls at once. Each takes about 640 KiB, and one more call waits.
+            /// The most calls at once, `limits.calls_min` or more. Each takes about 640 KiB, and one more call waits.
             calls_max: usize = 8,
         };
 
@@ -44,9 +42,10 @@ pub fn Storage(comptime Client: type) type {
             PrefixTooLong,
         };
 
-        /// Allocates all that the storage ever uses.
+        /// Allocates all that the storage ever uses. Do not move the storage once its client has it as the handler, or after
+        /// the first call.
         pub fn init(gpa: std.mem.Allocator, options: Options) InitError!Self {
-            std.debug.assert(options.calls_max > 0);
+            std.debug.assert(options.calls_max >= limits.calls_min);
             if (options.prefix.len > limits.prefix_bytes_max) return error.PrefixTooLong;
             const exchanges = try gpa.alloc(exchange_module.Exchange, options.calls_max);
             for (exchanges) |*exchange| {
@@ -76,16 +75,16 @@ pub fn Storage(comptime Client: type) type {
         pub fn take_finished(self: *Self, finished: client_module.Finished) bool {
             for (self.shared.exchanges) |*exchange| {
                 if (finished.request != &exchange.request) continue;
-                exchange.state = .ends;
+                exchange.state = .finished;
                 return true;
             }
             return false;
         }
 
-        fn send(context: *anyopaque, request: *const client_module.Request, response: *client_module.Response) bool {
+        fn send(context: *anyopaque, request: *const client_module.Request, response: *client_module.Response) exchange_module.Sent {
             const client: *Client = @ptrCast(@alignCast(context));
-            _ = client.request(request, response) catch return false;
-            return true;
+            _ = client.request(request, response) catch |err| return if (err == error.Full) .full else .refused;
+            return .sent;
         }
 
         pub fn start(self: *Self, new: storage.New) Call(start_module.Start) {
@@ -93,7 +92,7 @@ pub fn Storage(comptime Client: type) type {
         }
 
         pub fn take(self: *Self, look: storage.Look, record: *storage.Record) Call(look_module.Take) {
-            return self.call(look_module.Take, .{ .look = look, .record = record, .cursor = &self.cursor, .write_id = self.shared.next_write_id() });
+            return self.call(look_module.Take, .{ .look = look, .record = record, .round = &self.shared.round, .write_id = self.shared.next_write_id() });
         }
 
         pub fn save_step(self: *Self, lease: storage.Lease, step: storage.Step) Call(update_module.Update) {
