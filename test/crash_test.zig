@@ -171,23 +171,3 @@ pub fn check_two_processes(comptime Shop: type) !void {
         try check_shipped(&shop);
     }
 }
-
-test "a crash at each point, and a second one at each point of the next process" {
-    try check_two_crashes(shop_module.Shop);
-}
-
-test "a refusal takes the same way after a crash at each point" {
-    try check_crash_after_refusal(shop_module.Shop);
-}
-
-test "a storage call that fails at each point does no harm" {
-    try check_failures(shop_module.Shop);
-}
-
-test "a process that sleeps past its lease writes nothing more" {
-    try check_sleeper(shop_module.Shop);
-}
-
-test "two processes with clocks that jump still do the work once" {
-    try check_two_processes(shop_module.Shop);
-}

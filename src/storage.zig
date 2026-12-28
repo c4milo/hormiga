@@ -16,7 +16,7 @@
 //!   renew_lease    An old fence is refused.
 //!   end            Once, and an old fence is refused.
 //!   find_abandoned Gives the workflow that has been due for the longest time. Changes nothing.
-//!   find_status    Gives the text of `end` once the workflow has ended. Changes nothing.
+//!   find_status    Gives what `end` saved, or says that the workflow is unfinished or absent. Changes nothing.
 //! A fence never goes back. An ended workflow is never taken, and refuses each later write.
 const std = @import("std");
 const stdx = @import("stdx");
@@ -93,7 +93,8 @@ pub const Look = struct {
 
 pub const Taken = union(enum) {
     taken,
-    /// Nothing is due. The time is the earliest one at which a known workflow will be, if there is one.
+    /// No due workflow was found. The time is the earliest one at which a known workflow will be due, if there is
+    /// one. A storage that has not seen each workflow yet gives `Look.now_ms`, and the engine looks again at once.
     nothing: ?u64,
 };
 

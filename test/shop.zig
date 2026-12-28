@@ -124,20 +124,18 @@ pub fn ShopOn(comptime Backing: type) type {
         }
 
         pub fn start(shop: *Self, engine: anytype, comptime Workflow: type, workflow_id: Uuid, input: Workflow.Input) !hormiga.storage.Started {
-            var call = engine.start(Workflow, workflow_id, input, shop.world.now_ms);
-            for (0..rounds_max) |_| {
-                if (call.wait_poll()) |answer| return answer;
-                try shop.backing.settle();
-                shop.world.now_ms += 1;
-            }
-            return error.NeverEnds;
+            return shop.wait(engine.start(Workflow, workflow_id, input, shop.world.now_ms));
         }
 
         /// The strings of a result lie in `strings`.
         pub fn status(shop: *Self, engine: anytype, comptime Workflow: type, workflow_id: Uuid, strings: *[hormiga.limits.json_bytes_max]u8) !hormiga.Status(Workflow) {
-            var call = engine.status(Workflow, workflow_id, shop.world.now_ms, strings);
+            return shop.wait(engine.status(Workflow, workflow_id, shop.world.now_ms, strings));
+        }
+
+        fn wait(shop: *Self, call: anytype) !@typeInfo(@TypeOf(call).WaitResult).error_union.payload {
+            var pending = call;
             for (0..rounds_max) |_| {
-                if (call.wait_poll()) |answer| return answer;
+                if (pending.wait_poll()) |answer| return answer;
                 try shop.backing.settle();
                 shop.world.now_ms += 1;
             }
