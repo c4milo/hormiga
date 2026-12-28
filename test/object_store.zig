@@ -37,6 +37,8 @@ pub const ObjectStore = struct {
     outage: ?Reply = null,
     /// The key of the program may not delete.
     refuses_delete: bool = false,
+    /// The key of the program may not write an object that is there.
+    refuses_replace: bool = false,
 
     pub fn deinit(store: *ObjectStore) void {
         for (store.objects.items) |object| {
@@ -83,20 +85,24 @@ pub const ObjectStore = struct {
         return index < store.objects.items.len and std.mem.eql(u8, store.objects.items[index].key, key);
     }
 
+    const denied: Reply = .{ .status = 403, .body = "<Error><Code>AccessDenied</Code></Error>" };
+
     fn answer(store: *ObjectStore, message: *const Message) !Reply {
         if (store.outage) |outage| return outage;
         const target = message.target;
         if (std.mem.startsWith(u8, target, "/?")) return store.list(target);
         var buffer: [1024]u8 = undefined;
         const key = std.Uri.percentDecodeBackwards(&buffer, target[1..]);
-        if (std.mem.eql(u8, message.method, "PUT")) return store.put(key, message);
         const bytes = store.find(key);
+        const is_put = std.mem.eql(u8, message.method, "PUT");
+        if (is_put and store.refuses_replace and bytes != null) return denied;
+        if (is_put) return store.put(key, message);
         if (std.mem.eql(u8, message.method, "GET")) {
             const found = bytes orelse return .{ .status = 404, .body = "<Error><Code>NoSuchKey</Code></Error>" };
             return .{ .status = 200, .body = found, .entity_tag = tag_of(found) };
         }
         std.debug.assert(std.mem.eql(u8, message.method, "DELETE"));
-        if (store.refuses_delete) return .{ .status = 403, .body = "<Error><Code>AccessDenied</Code></Error>" };
+        if (store.refuses_delete) return denied;
         if (bytes != null) {
             const object = store.objects.orderedRemove(store.index_of(key));
             gpa.free(object.key);

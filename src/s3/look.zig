@@ -12,7 +12,7 @@ const Head = document_module.Head;
 const Name = keys.Name;
 const storage = hormiga.storage;
 
-/// One pass through all marks, in the order of their keys. It starts after the workflow that was taken last. After the last
+/// One pass through all marks, in the order of their keys. It starts after the last mark that a look read. After the last
 /// mark it goes on with the first one, and it ends where it started. So a workflow that is often due does not hold up the
 /// others. A round can take several looks, so the storage keeps it.
 pub const Round = struct {
@@ -23,12 +23,13 @@ pub const Round = struct {
     is_past_end: bool = false,
     /// The earliest time at which a workflow of this round is due.
     next_due_ms: ?u64 = null,
+    /// The last error of a workflow that a look went past. It comes at the end of a round that finds nothing due, so
+    /// that it does not hold up the other workflows.
+    failure: ?Error = null,
 
     /// Makes the round go through each mark again, from where it is.
-    pub fn restart(round: *Round) void {
-        round.first = round.after;
-        round.is_past_end = false;
-        round.next_due_ms = null;
+    fn restart(round: *Round) void {
+        round.* = .{ .after = round.after, .first = round.after, .failure = round.failure };
     }
 
     fn is_over_at(round: *const Round, key: []const u8) bool {
@@ -51,6 +52,7 @@ pub const Take = struct {
     sent: enum { list, get, put, delete_mark } = .list,
 
     pub fn begin(take: *Take, exchange: *Exchange) void {
+        if (!take.look.is_continued) take.round.restart();
         take.list(exchange);
     }
 
@@ -65,20 +67,22 @@ pub const Take = struct {
                 .done => take.examine(exchange),
                 // Its start is between its two writes, or ended there.
                 .absent => take.next(exchange),
-                .unavailable, .too_large, .conflict, .refused => exchange_module.error_of(answer),
+                .unavailable => take.fail(),
+                .malformed => take.go_past(exchange, error.Malformed),
+                .conflict, .refused => take.put_off(exchange),
             },
             .put => switch (answer) {
                 .done => return take.taken(),
-                .refused => return error.StoreRefused,
+                .refused => return take.put_off(exchange),
                 // Another process was first, or this one was and its answer is lost. Read the object again to know which.
-                .absent, .conflict, .unavailable, .too_large => {
-                    try exchange_module.count_try(&take.tries);
+                .absent, .conflict, .unavailable, .malformed => {
+                    exchange_module.count_try(&take.tries) catch return take.fail();
                     take.get(exchange);
                     return null;
                 },
             },
             // A mark that stays costs a read in each round, so report it.
-            .delete_mark => return if (answer == .refused) error.StoreRefused else take.next(exchange),
+            .delete_mark => return if (answer == .refused) take.go_past(exchange, error.StoreRefused) else take.next(exchange),
         }
     }
 
@@ -94,16 +98,36 @@ pub const Take = struct {
         exchange.get(&take.name, take.look.now_ms);
     }
 
+    /// The round is past this workflow, which can be due, so the next look must see it again.
+    fn fail(take: *Take) Error {
+        take.round.restart();
+        return error.StoreUnavailable;
+    }
+
+    /// The workflow can be due, but the store refused a request for it. That can end without a change to the workflow.
+    fn put_off(take: *Take, exchange: *Exchange) Error!?Answer {
+        take.note_due(take.look.now_ms + limits.refused_retry_ms);
+        return take.go_past(exchange, error.StoreRefused);
+    }
+
+    fn note_due(take: *Take, due_ms: u64) void {
+        take.round.next_due_ms = @min(take.round.next_due_ms orelse due_ms, due_ms);
+    }
+
+    fn go_past(take: *Take, exchange: *Exchange, failure: Error) Error!?Answer {
+        take.round.failure = failure;
+        return take.next(exchange);
+    }
+
     /// Goes to the next mark of a kind that this process knows.
-    fn next(take: *Take, exchange: *Exchange) ?Answer {
+    fn next(take: *Take, exchange: *Exchange) Error!?Answer {
         const round = take.round;
         for (0..limits.page_keys_max) |_| {
             if (take.requests >= limits.take_requests_max) return take.look_again();
             const name = exchange.page.next() orelse break;
             var buffer: keys.Buffer = undefined;
             const key = keys.unfinished(&buffer, exchange.store.prefix, name);
-            if (round.is_over_at(key)) return take.end_round();
-            // The round goes on after it, also when the store gives an error for it.
+            if (round.is_over_at(key)) return try take.end_round();
             round.after.set(key);
             if (!take.is_known(name.kind.slice(), null)) continue;
             take.name = name.*;
@@ -114,12 +138,12 @@ pub const Take = struct {
         return take.next_page(exchange);
     }
 
-    fn next_page(take: *Take, exchange: *Exchange) ?Answer {
+    fn next_page(take: *Take, exchange: *Exchange) Error!?Answer {
         const round = take.round;
         if (exchange.page.has_more) {
             round.after = exchange.page.last;
         } else {
-            if (round.is_past_end or round.first.len == 0) return take.end_round();
+            if (round.is_past_end or round.first.len == 0) return try take.end_round();
             round.is_past_end = true;
             round.after.set("");
         }
@@ -133,7 +157,12 @@ pub const Take = struct {
     }
 
     /// Nothing was due, so the next round can start at the first mark. That takes one listing, and another start takes two.
-    fn end_round(take: *Take) Answer {
+    fn end_round(take: *Take) Error!Answer {
+        if (take.round.failure) |failure| {
+            // The round stays at its end, so the look after the error ends it with one listing.
+            take.round.failure = null;
+            return failure;
+        }
         const due_ms = take.round.next_due_ms;
         take.round.* = .{};
         return .{ .nothing = due_ms };
@@ -149,6 +178,21 @@ pub const Take = struct {
 
     /// Takes the workflow whose object the store gave, or goes on to the next one.
     fn examine(take: *Take, exchange: *Exchange) Error!?Answer {
+        const found = take.read(exchange) catch |err| return take.go_past(exchange, err);
+        switch (found) {
+            .ours => return take.taken(),
+            .ended => return take.delete_mark(exchange),
+            .other => return take.next(exchange),
+            .due => {},
+        }
+        take.sent = .put;
+        take.requests += 1;
+        exchange.put(&take.name, .unchanged, take.look.now_ms);
+        return null;
+    }
+
+    /// Reads the object. If its workflow is due, writes the record and the new object.
+    fn read(take: *Take, exchange: *Exchange) Error!enum { ours, ended, other, due } {
         const features = exchange.store.features();
         const document = &exchange.document;
         var strings: document_module.Strings = undefined;
@@ -156,24 +200,22 @@ pub const Take = struct {
         const write_id = take.write_id.write_text();
         const is_ours = std.mem.eql(u8, head.write_id, &write_id);
         if (!is_ours) {
-            if (head.ending != null) return take.delete_mark(exchange);
-            if (!take.is_known(take.name.kind.slice(), head.version)) return take.next(exchange);
+            if (head.ending != null) return .ended;
+            if (!take.is_known(take.name.kind.slice(), head.version)) return .other;
             if (head.due_ms > take.look.now_ms) {
-                take.round.next_due_ms = @min(take.round.next_due_ms orelse head.due_ms, head.due_ms);
-                return take.next(exchange);
+                take.note_due(head.due_ms);
+                return .other;
             }
             head.fence += 1;
         }
         // The steps are read before the write, so a workflow that hormiga cannot read is not taken.
         try write_record(take.record, &take.name, &head, document.steps(features));
-        if (is_ours) return take.taken();
+        if (is_ours) return .ours;
         if (!exchange.keep_entity_tag()) return error.StoreRefused;
         head.due_ms = take.look.lease_until_ms;
         head.write_id = &write_id;
         try exchange_module.check_write(document.write_head(&head, features));
-        take.sent = .put;
-        exchange.put(&take.name, .unchanged, take.look.now_ms);
-        return null;
+        return .due;
     }
 
     fn delete_mark(take: *Take, exchange: *Exchange) ?Answer {
@@ -234,7 +276,7 @@ pub const FindAbandoned = struct {
             },
             .get => switch (answer) {
                 .done => find.examine(exchange),
-                .absent, .too_large => {},
+                .absent, .malformed => {},
                 .unavailable => {
                     try exchange_module.count_try(&find.tries);
                     exchange.get_head(&find.name, find.now_ms);

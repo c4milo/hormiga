@@ -38,17 +38,17 @@ pub fn Contract(comptime Storage: type) type {
 
         /// Looks until the storage has seen each workflow, as the engine does.
         pub fn take(self: Self, now_ms: u64, record: *storage.Record) !storage.Taken {
-            for (0..looks_max) |_| {
-                const taken = try self.look(now_ms, record);
+            for (0..looks_max) |index| {
+                const taken = try self.look(now_ms, record, index > 0);
                 if (!std.meta.eql(taken, .{ .nothing = now_ms })) return taken;
             }
             return error.NeverEnds;
         }
 
         /// One look, which may not have seen each workflow.
-        pub fn look(self: Self, now_ms: u64, record: *storage.Record) !storage.Taken {
+        pub fn look(self: Self, now_ms: u64, record: *storage.Record, is_continued: bool) !storage.Taken {
             const at_ms = self.epoch_ms + now_ms;
-            const taken = try self.wait(self.storage.take(.{ .known = &known, .now_ms = at_ms, .lease_until_ms = at_ms + 100 }, record));
+            const taken = try self.wait(self.storage.take(.{ .known = &known, .now_ms = at_ms, .lease_until_ms = at_ms + 100, .is_continued = is_continued }, record));
             return since(taken, self.epoch_ms);
         }
 

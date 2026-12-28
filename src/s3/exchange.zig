@@ -36,7 +36,7 @@ pub fn error_of(answer: Answer) Error {
     return switch (answer) {
         .done => unreachable,
         .unavailable => error.StoreUnavailable,
-        .too_large => error.Malformed,
+        .malformed => error.Malformed,
         .absent, .conflict, .refused => error.StoreRefused,
     };
 }
@@ -56,8 +56,8 @@ pub const Answer = enum {
     /// Nobody knows whether a write happened.
     unavailable,
     refused,
-    /// The response is larger than anything that hormiga writes.
-    too_large,
+    /// The object is empty, or larger than anything that hormiga writes.
+    malformed,
 };
 
 pub const Sent = enum {
@@ -253,7 +253,7 @@ fn answer_of(response: *const client.Response) Answer {
         .response => answer_of_status(@intFromEnum(response.status), response.body_received()),
         .pending, .refused, .reset, .closed, .malformed => .unavailable,
         .invalid => .refused,
-        .too_large => .too_large,
+        .too_large => .malformed,
     };
 }
 
@@ -264,6 +264,8 @@ fn answer_of_status(status: u16, body: []const u8) Answer {
         404 => if (std.mem.eql(u8, s3.response.error_code(body) orelse "", "NoSuchBucket")) .refused else .absent,
         // A store gives 409 when two writes with a condition arrive together.
         409, 412 => .conflict,
+        // S3 gives 416 when a read with a range meets an empty object.
+        416 => .malformed,
         408, 429, 500...599 => .unavailable,
         else => .refused,
     };
@@ -274,6 +276,7 @@ test "a status is an answer, a doubt or a refusal" {
     try std.testing.expectEqual(.absent, answer_of_status(404, "<Error><Code>NoSuchKey</Code></Error>"));
     try std.testing.expectEqual(.absent, answer_of_status(404, ""));
     try std.testing.expectEqual(.refused, answer_of_status(404, "<Error><Code>NoSuchBucket</Code></Error>"));
+    try std.testing.expectEqual(.malformed, answer_of_status(416, ""));
     try std.testing.expectEqual(.conflict, answer_of_status(412, ""));
     try std.testing.expectEqual(.conflict, answer_of_status(409, ""));
     try std.testing.expectEqual(.unavailable, answer_of_status(503, ""));

@@ -76,9 +76,29 @@ test "an object that a person broke is reported, and does not hold up the others
     const key = try std.fmt.bufPrint(&buffer, workflows ++ kind ++ "/{s}.jsonl", .{id(2).write_text()});
     try case.store.write(key, "{\"fence\":1}\n");
     try std.testing.expectEqual(.taken, try contract.take(10, &record));
-    try std.testing.expectError(error.Malformed, contract.take(10, &record));
     try std.testing.expectEqual(.taken, try contract.take(10, &record));
     try std.testing.expectEqual(id(3), record.id);
+    try std.testing.expectError(error.Malformed, contract.take(10, &record));
+    // The look after the error ends the round, so an idle engine can sleep again.
+    const sent = case.process.client.sent;
+    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 110 }, try contract.look(10, &record, true));
+    try std.testing.expectEqual(1, case.process.client.sent - sent);
+}
+
+test "a round reads no workflow twice because of a broken one" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const contract = case.contract();
+    try start_many(&case, 3);
+    for (0..3) |_| try std.testing.expectEqual(.taken, try contract.take(10, &record));
+    var buffer: [128]u8 = undefined;
+    const key = try std.fmt.bufPrint(&buffer, workflows ++ kind ++ "/{s}.jsonl", .{id(2).write_text()});
+    try case.store.write(key, "");
+    const sent = case.process.client.sent;
+    try std.testing.expectError(error.Malformed, contract.look(10, &record, false));
+    // Two listings and a read of each workflow, and at most one read more where the round started.
+    try std.testing.expect(case.process.client.sent - sent <= 6);
 }
 
 test "a look that finds nothing due sends a limited number of requests" {
@@ -90,7 +110,7 @@ test "a look that finds nothing due sends a limited number of requests" {
     var looks: usize = 0;
     while (true) : (looks += 1) {
         const sent = case.process.client.sent;
-        const taken = try case.contract().look(9, &record);
+        const taken = try case.contract().look(9, &record, looks > 0);
         try std.testing.expect(case.process.client.sent - sent <= hormiga_s3.limits.take_requests_max);
         if (taken.nothing.? == 10) break;
         // The next look goes on at once.
@@ -99,20 +119,20 @@ test "a look that finds nothing due sends a limited number of requests" {
     try std.testing.expect(looks >= 3);
 }
 
-test "a workflow that starts behind a look is found in the same round" {
+test "a workflow that starts behind a look is found by the next looks" {
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
     try start_many(&case, 100);
     for (0..100) |_| try std.testing.expectEqual(.taken, try case.contract().take(10, &record));
-    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 20 }, try case.contract().look(20, &record));
+    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 20 }, try case.contract().look(20, &record, false));
     // Its key comes before each other one.
     try std.testing.expectEqual(.started, try case.contract().start(kind, 1));
     try std.testing.expectEqual(.taken, try case.contract().take(20, &record));
     try std.testing.expectEqual(hormiga.Uuid.nil, record.id);
 }
 
-test "a workflow that waits for a new try behind a look is found in the same round" {
+test "a workflow that waits for a new try behind a look is found by the next looks" {
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
@@ -121,7 +141,7 @@ test "a workflow that waits for a new try behind a look is found in the same rou
     try std.testing.expectEqual(.taken, try contract.take(10, &record));
     const first: hormiga.storage.Lease = .{ .kind = kind, .id = record.id, .fence = record.fence };
     for (1..100) |_| try std.testing.expectEqual(.taken, try contract.take(10, &record));
-    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 20 }, try case.contract().look(20, &record));
+    try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 20 }, try case.contract().look(20, &record, false));
     const next_try: hormiga.storage.Retry = .{ .due_ms = 20, .waits = 1, .attempts = 1, .last_error = "" };
     try std.testing.expectEqual(.held, try contract.wait(case.process.storage.retry(first, next_try)));
     try std.testing.expectEqual(.taken, try contract.take(20, &record));
@@ -154,6 +174,7 @@ test "a mark that the store does not delete is reported" {
     // The round goes on after the workflow, so it meets the other one first.
     try std.testing.expectEqual(.taken, try contract.take(10, &record));
     try std.testing.expectError(error.StoreRefused, contract.take(10, &record));
+    case.store.refuses_delete = false;
     try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 110 }, try contract.take(10, &record));
 }
 
@@ -175,6 +196,21 @@ test "one busy answer does not end the look for an abandoned workflow, and a sto
     try client.turn();
     try std.testing.expect(find.wait_poll() != null);
     try std.testing.expectEqual(sent + 1, client.sent);
+}
+
+test "a workflow whose read got no answer is taken by the next look" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const contract = case.contract();
+    try start_many(&case, 2);
+    try std.testing.expectEqual(.taken, try contract.take(10, &record));
+    const client = &case.process.client;
+    client.fault = .busy;
+    client.fault_at = client.sent + 2;
+    try std.testing.expectError(error.StoreUnavailable, contract.take(10, &record));
+    try std.testing.expectEqual(.taken, try contract.take(10, &record));
+    try std.testing.expectEqual(id(2), record.id);
 }
 
 test "a start whose answer is lost is a start, also when another process has taken the workflow" {
@@ -199,4 +235,28 @@ test "a start whose answer is lost is a start, also when another process has tak
     try std.testing.expectEqual(.taken, try contract.take(10, &record));
     s3_shop.current = client;
     try std.testing.expectEqual(.started, try case.contract().wait(start));
+}
+
+test "a due workflow that the store does not let hormiga write is tried again after a minute" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const contract = case.contract();
+    try start_many(&case, 100);
+    case.store.refuses_replace = true;
+    var is_continued = false;
+    while (true) {
+        const sent = case.process.client.sent;
+        const taken = contract.look(10, &record, is_continued) catch |err| {
+            try std.testing.expectEqual(error.StoreRefused, err);
+            break;
+        };
+        try std.testing.expectEqual(hormiga.storage.Taken{ .nothing = 10 }, taken);
+        try std.testing.expect(case.process.client.sent - sent <= hormiga_s3.limits.take_requests_max + 1);
+        is_continued = true;
+    }
+    const again: hormiga.storage.Taken = .{ .nothing = 10 + hormiga_s3.limits.refused_retry_ms };
+    try std.testing.expectEqual(again, try contract.look(10, &record, true));
+    case.store.refuses_replace = false;
+    try std.testing.expectEqual(.taken, try contract.take(10, &record));
 }
