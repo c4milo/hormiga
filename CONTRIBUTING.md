@@ -30,6 +30,13 @@ test/postgres.sh
 test/postgres.sh example
 ```
 
+After a change to `src/s3/` or to what a storage must do, also run its tests with a MinIO server. This script starts one
+of its own too. It takes the `minio` in PATH, or the program that `HORMIGA_MINIO` names:
+
+```sh
+test/s3.sh
+```
+
 After a change to `src/key.zig`, `src/retry.zig` or `src/memory/`, also run the proofs. They take about two
 minutes on Linux, and the first run fetches [sapo](https://github.com/c4milo/sapo) and its checker:
 
@@ -68,6 +75,7 @@ zig build prove -Dsapo
 | [src/storage.zig](src/storage.zig) and [src/storage_port.zig](src/storage_port.zig) | What a storage must do, and how the engine calls it |
 | [src/memory/](src/memory) | The storage in memory |
 | [src/postgres/](src/postgres) | The storage in PostgreSQL. Its SQL is in `sql/` |
+| [src/s3/](src/s3) | The storage in S3 |
 | [test/](test) | The tests with whole workflows, and the crashes |
 | [examples/order/](examples/order) | A whole program, which the README shows |
 | [build/](build) and [tools/](tools) | The steps of the build, the linters, and the install script of CI |

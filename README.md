@@ -24,7 +24,7 @@ top. A step with a saved result returns it and does not run, so the job continue
 </picture>
 
 > [!WARNING]
-> Hormiga is new and not ready for production. It keeps jobs in PostgreSQL, or in memory for tests. Until version
+> Hormiga is new and not ready for production. It keeps jobs in PostgreSQL, in S3, or in memory for tests. Until version
 > 1.0, names and the saved format can change.
 
 ## When to use it
@@ -202,8 +202,8 @@ for (order.parcels) |parcel| {
 }
 ```
 
-A name has 1 to 64 bytes and no slash. PostgreSQL also needs it to be UTF-8 text without a zero byte. A step cannot
-start inside another step.
+A name has 1 to 64 bytes and no slash. PostgreSQL and S3 also need it to be UTF-8 text, and PostgreSQL takes no zero
+byte. A step cannot start inside another step.
 
 ### What an input or a result can be
 
@@ -351,10 +351,86 @@ A failed query reaches `observe` as `storage_failed`, with one of these errors:
 | `NotOnStandby` | The primary has the write, and no standby confirmed it |
 | `Malformed` | A person changed a row to something that Hormiga cannot read. It is the row whose `fence` grows while its `last_step` stays the same |
 
+## Keep workflows in S3
+
+The module `hormiga_s3` keeps workflows in a bucket of S3, or of another store that speaks its protocol. It fits a
+program with few workflows that has no database, such as a tool or a scheduled job. Its requests go through a client of
+[colibri](https://github.com/c4milo/colibri) on your event loop. Ask for it in `build.zig`:
+
+```zig
+const hormiga = b.dependency("hormiga", .{ .target = target, .optimize = optimize, .s3 = true });
+for ([_][]const u8{ "hormiga", "hormiga_s3", "colibri", "colibri_rotor", "stdx" }) |name|
+    exe.root_module.addImport(name, hormiga.module(name));
+```
+
+`colibri_rotor` is the event loop that colibri uses. If your program has a colibri of its own, call `use_colibri` of
+Hormiga's `build.zig`.
+
+Then give the engine this storage, and make it the handler of the client:
+
+```zig
+const Client = colibri.Client(.{ .quic = false, .tcp_connections = 4, .reactor = .attached });
+const Storage = hormiga_s3.Storage(Client);
+const Engine = hormiga.Engine(Storage, &.{ShipOrder});
+
+const endpoint: colibri.s3.Endpoint = .{
+    .host = "my-bucket.s3.us-east-1.amazonaws.com",
+    .region = "us-east-1",
+    .access_key_id = access_key_id,
+    .secret_access_key = secret_access_key,
+    .crypto = crypto,
+};
+// The storage must not move after this, because the client points to it.
+var storage: Storage = try .init(gpa, .{ .client = &client, .endpoint = endpoint, .seed = seed });
+try client.init(&.{
+    .loop = reactor.shared(),
+    .group = group,
+    .destination = .{ .addresses = &addresses, .port = 443 },
+    .pool = .{
+        .cpu_features = crypto.features,
+        .authority = endpoint.host, // The signature of each request holds it.
+        .protocols = .{ .h3 = false },
+        .tls = .{ .trust = .{ .web_pki = .{ .anchors = &anchors, .server_name = endpoint.host } }, .crypto = crypto },
+        .timeouts = .{ .read_ns = 10 * std.time.ns_per_s }, // Without it, a lost answer can hold a call for ever.
+    },
+    .unix_seconds = now_ms / 1_000,
+}, &storage);
+```
+
+Poll the engine after each tick of the reactor. [s3_program.zig](test/s3_program.zig) of the tests has a whole loop.
+
+What you must know before you use it:
+
+- **The seed** must be random, and different in each process and at each start. Two processes with one seed could both
+  take a workflow.
+- **The store** must refuse a write whose condition (`If-None-Match` or `If-Match`) does not hold, read what was last
+  written, and list keys in order. S3 does all three in a general purpose bucket. A directory bucket does not list in
+  order.
+- **The key** needs `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the objects, and `s3:ListBucket` on the
+  bucket. Without the last one, S3 answers 403 for an object that is not there, and nothing starts.
+- **Use TLS.** The signature of a request does not hold the content of a write.
+- **Keep at most a few hundred unfinished workflows.** Each look reads the object of each one, one after the other, until
+  it finds one that is due. You pay for each request, so a longer `look_ms` in the options of the engine costs less.
+  A workflow then waits longer for its first run.
+- **The clock** must be within 10 minutes of the store's, or it refuses each request.
+
+One object holds one workflow: `hormiga/workflows/<kind>/<id>.jsonl`, with a line of JSON for each step. A small mark at
+`hormiga/unfinished/<kind>/<id>` says that it has not ended. `prefix` in the options replaces `hormiga/`. Hormiga
+deletes the mark at the end, and never the workflow. Do not set a lifecycle rule that deletes unfinished ones.
+
+A failed request reaches `observe` as `storage_failed`, with one of these errors:
+
+| Error | Cause |
+| --- | --- |
+| `StoreUnavailable` | No answer came, or the store is busy. It passes without your help |
+| `StoreRefused` | The store refused the request. Often the bucket is not there, the key may not use it, or the clock is wrong |
+| `Malformed` | A person changed an object to something that Hormiga cannot read |
+| `TextNotUtf8` | A kind, a step name or an error name is not UTF-8 |
+
 ## Limits
 
-No measurement supports these numbers yet. They are in [limits.zig](src/limits.zig), and that of the query is in
-[postgres/limits.zig](src/postgres/limits.zig).
+No measurement supports these numbers yet. They are in [limits.zig](src/limits.zig), and those of one storage are in
+[postgres/limits.zig](src/postgres/limits.zig) and [s3/limits.zig](src/s3/limits.zig).
 
 | Limit | Value |
 | --- | --- |
@@ -364,6 +440,8 @@ No measurement supports these numbers yet. They are in [limits.zig](src/limits.z
 | Steps in one workflow | 64 |
 | One input or one result | 4 KiB of JSON |
 | One query to PostgreSQL | 5 seconds, with the wait for a connection. `Storage.timeout` changes it |
+| Look for work | Each second. `look_ms` in the options of the engine changes it |
+| Calls to S3 at once | 8, each with about 640 KiB. One more waits. `calls_max` changes it |
 | Memory | About 540 KiB for each workflow that runs at the same time, 16 of them by default |
 
 ## Write a storage
@@ -391,6 +469,11 @@ After each crash and each failure, the saved result must match what the outside 
 server. It also stops one process in the middle of a write while another one looks for work, ends a connection, and
 renames a table.
 
+The storage in S3 passes the same tests with a simulated store. This one also loses, delays, repeats and refuses each
+request in turn, and checks at each write that no fence goes back and no saved step changes. Two processes then share it
+with random faults, in 300 random orders. `test/s3.sh` sends the requests to a [MinIO](https://github.com/minio/minio)
+server. No test has used Amazon's own S3 yet.
+
 `zig build prove -Dsapo` checks these rules with [sapo](https://github.com/c4milo/sapo), for every input inside a
 bound:
 
@@ -398,12 +481,12 @@ bound:
 - the wait before a new try never overflows and never passes 30 seconds;
 - in the storage in memory, a write with an old fence changes nothing, and a saved result never changes.
 
-The bounds are at the top of each `src/*_proofs.zig`. No proof covers two processes that take turns, or the storage
-in PostgreSQL.
+The bounds are at the top of each `src/*_proofs.zig`. No proof covers two processes that take turns, or the storages
+in PostgreSQL and in S3.
 
 ## Status
 
-Hormiga works with PostgreSQL and in memory, and has no release yet. Still missing:
+Hormiga works with PostgreSQL, with S3 and in memory, and has no release yet. Still missing:
 
 - the deletion of old workflows;
 - a formal model of how processes hand a workflow over.
