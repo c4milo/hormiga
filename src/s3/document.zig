@@ -170,6 +170,7 @@ fn encode(comptime Line: type, line: *const Line, into: []u8, features: Features
         .framing = .text,
         .whitespace = .minified,
         .null_members = .written,
+        .escapes = .required,
     }, features) catch |err| switch (err) {
         error.InvalidUtf8 => error.InvalidUtf8,
         else => error.NoSpaceLeft,
