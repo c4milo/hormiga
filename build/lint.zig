@@ -8,7 +8,7 @@ const std = @import("std");
 const cognitive_complexity_max = "15";
 const source_paths = [_][]const u8{ "build", "examples/order/src", "src", "test", "tools" };
 const source_files = [_][]const u8{ "build.zig", "examples/order/build.zig" };
-const document_paths = [_][]const u8{ "README.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "CLAUDE.md", ".github/pull_request_template.md" };
+const document_paths = [_][]const u8{ "README.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "CLAUDE.md", "REVIEW.md", ".github/pull_request_template.md" };
 
 /// One `if` over the limit: five nested ones score 15, and the last scores 1.
 const complex_source =
