@@ -62,6 +62,12 @@ pub fn count(world: *World, run: *Run, input: Count) Error!void {
     while (step < input.steps) : (step += 1) try await(run.step_for("step", parcel_id(step), world.act(run, 1)));
 }
 
+/// As `count`, but it was changed under the same version: it has no first step.
+pub fn count_without_first(world: *World, run: *Run, input: Count) Error!void {
+    var step: u8 = 1;
+    while (step < input.steps) : (step += 1) try await(run.step_for("step", parcel_id(step), world.act(run, 1)));
+}
+
 /// Starts each step at once.
 pub fn count_in_parallel(world: *World, run: *Run, input: Count) Error!void {
     var steps: [world_module.all_max]world_module.Call(one_step) = undefined;
@@ -158,34 +164,193 @@ const UnfinishedInnerStep = struct {
     }
 };
 
-/// Waits for two steps until the first one has failed. Then it waits for the second one only, or polls it once more.
-pub fn dropped_step(world: *World, run: *Run, input: Count) Error!void {
-    try await(DroppedStep{ .world = world, .waits = input.steps > 0, .steps = .{ one_step(world, run, 1), one_step(world, run, 2) } });
+/// Waits for two steps until a step has failed. Then it waits for the second one only.
+pub fn dropped_step(world: *World, run: *Run, _: Count) Error!void {
+    try await(DroppedStep{ .world = world, .steps = .{ one_step(world, run, 1), one_step(world, run, 2) } });
 }
 
 const DroppedStep = struct {
     world: *World,
-    waits: bool,
-    is_stopped: bool = false,
-    polls_left: u32 = 1,
     steps: [2]world_module.Call(one_step),
 
     pub const WaitResult = Error!void;
 
     pub fn wait_poll(dropped: *DroppedStep) ?WaitResult {
-        if (dropped.is_stopped and !dropped.waits) return error.Stopped;
-        if (dropped.polls_left == 0) return null;
-        const has_failed = dropped.world.events.get(.retry_scheduled) > 0;
-        if (!has_failed) _ = dropped.steps[0].wait_poll();
-        if (has_failed and !dropped.waits) dropped.polls_left -= 1;
+        if (dropped.world.events.get(.retry_scheduled) == 0) _ = dropped.steps[0].wait_poll();
         return dropped.steps[1].wait_poll();
     }
 
     pub fn wait_stop(dropped: *DroppedStep) void {
-        dropped.is_stopped = true;
         for (&dropped.steps) |*step| step.wait_stop();
     }
 };
+
+/// Starts three steps, and ends with the result of the first one.
+pub fn unawaited_step(world: *World, run: *Run, _: Count) Error!void {
+    try await(FirstResult{ .steps = .{ one_step(world, run, 1), one_step(world, run, 2), one_step(world, run, 3) } });
+}
+
+/// As `unawaited_step`, but it goes on with another step.
+pub fn unawaited_step_before_another(world: *World, run: *Run, _: Count) Error!void {
+    try await(FirstResult{ .steps = .{ one_step(world, run, 1), one_step(world, run, 2), one_step(world, run, 3) } });
+    try await(one_step(world, run, 4));
+}
+
+/// As `unawaited_step`, but it never ends.
+pub fn unawaited_step_forever(world: *World, run: *Run, _: Count) Error!void {
+    try await(FirstResult{ .steps = .{ one_step(world, run, 1), one_step(world, run, 2), one_step(world, run, 3) } });
+    try await(Forever{});
+}
+
+const Forever = struct {
+    is_stopped: bool = false,
+
+    pub const WaitResult = Error!void;
+
+    pub fn wait_poll(forever: *Forever) ?WaitResult {
+        return if (forever.is_stopped) error.Stopped else null;
+    }
+
+    pub fn wait_stop(forever: *Forever) void {
+        forever.is_stopped = true;
+    }
+};
+
+const FirstResult = struct {
+    steps: [3]world_module.Call(one_step),
+
+    pub const WaitResult = Error!void;
+
+    pub fn wait_poll(first: *FirstResult) ?WaitResult {
+        const result = first.steps[0].wait_poll();
+        if (result == null) for (first.steps[1..]) |*step| {
+            _ = step.wait_poll();
+        };
+        return result;
+    }
+
+    pub fn wait_stop(first: *FirstResult) void {
+        for (&first.steps) |*step| step.wait_stop();
+    }
+};
+
+/// Polls its first step in each second poll only.
+pub fn skipped_step(world: *World, run: *Run, _: Count) Error!void {
+    try await(SkippedStep{ .steps = .{ one_step(world, run, 1), one_step(world, run, 2) } });
+}
+
+const SkippedStep = struct {
+    polls: u32 = 0,
+    steps: [2]world_module.Call(one_step),
+    results: [2]?Error!void = @splat(null),
+
+    pub const WaitResult = Error!void;
+
+    pub fn wait_poll(skipped: *SkippedStep) ?WaitResult {
+        skipped.polls += 1;
+        for (&skipped.steps, &skipped.results, 0..) |*step, *result, index| {
+            if (index == 0 and skipped.polls % 2 == 0) continue;
+            result.* = result.* orelse step.wait_poll();
+        }
+        for (skipped.results) |result| try (result orelse return null);
+        return {};
+    }
+
+    pub fn wait_stop(skipped: *SkippedStep) void {
+        for (&skipped.steps, skipped.results) |*step, result| if (result == null) step.wait_stop();
+    }
+};
+
+/// Moves its step after the first poll.
+pub fn moved_step(world: *World, run: *Run, _: Count) Error!void {
+    try await(MovedStep{ .step = one_step(world, run, 1) });
+}
+
+const MovedStep = struct {
+    is_moved: bool = false,
+    step: world_module.Call(one_step),
+    moved: world_module.Call(one_step) = undefined,
+
+    pub const WaitResult = Error!void;
+
+    pub fn wait_poll(mover: *MovedStep) ?WaitResult {
+        if (mover.is_moved) return mover.moved.wait_poll();
+        const result = mover.step.wait_poll();
+        mover.moved = mover.step;
+        mover.is_moved = true;
+        return result;
+    }
+
+    pub fn wait_stop(mover: *MovedStep) void {
+        (if (mover.is_moved) &mover.moved else &mover.step).wait_stop();
+    }
+};
+
+/// The call of a step waits for a step that started before it, which is a mistake, and then asks for its own key.
+pub fn borrowed_step(world: *World, run: *Run, _: Count) Error!void {
+    var first = one_step(world, run, 1);
+    _ = first.wait_poll();
+    try await(run.step("outer", Borrower{ .run = run, .step = &first }));
+}
+
+const Borrower = struct {
+    run: *Run,
+    step: *world_module.Call(one_step),
+
+    pub const WaitResult = Error!void;
+
+    pub fn wait_poll(borrower: *Borrower) ?WaitResult {
+        const result = borrower.step.wait_poll();
+        _ = borrower.run.key();
+        return result;
+    }
+
+    pub fn wait_stop(borrower: *Borrower) void {
+        borrower.step.wait_stop();
+    }
+};
+
+/// Two branches charge under one name, which is a mistake. The first branch does another step before that.
+pub fn shared_name(world: *World, run: *Run, _: Count) Error!void {
+    var branches: [2]world_module.Call(charge_and_ship) = .{ charge_and_ship(world, run, 0), charge_and_ship(world, run, 1) };
+    try await(world_module.all(&branches));
+}
+
+fn charge_and_ship(world: *World, run: *Run, index: u8) Error!void {
+    if (index == 0) try await(run.step("check", world.act(run, 1)));
+    try await(run.step("charge", world.act(run, index)));
+    try await(run.step_for("ship", parcel_id(index), world.act(run, index)));
+}
+
+/// Gives a place to each step in the order in which they end.
+pub fn race(world: *World, run: *Run, input: Count) Error!void {
+    var places: u8 = 0;
+    var steps: [world_module.all_max]world_module.Call(take_place) = undefined;
+    for (steps[0..input.steps], 0..) |*step, index| step.* = take_place(world, run, &places, @intCast(index));
+    try await(world_module.all(steps[0..input.steps]));
+}
+
+/// As `race`, but in each run one of the branches needs a few polls until it comes to its step.
+pub fn late_race(world: *World, run: *Run, input: Count) Error!void {
+    var places: u8 = 0;
+    var steps: [world_module.all_max]world_module.Call(take_place_late) = undefined;
+    for (steps[0..input.steps], 0..) |*step, index| step.* = take_place_late(world, run, &places, @intCast(index));
+    try await(world_module.all(steps[0..input.steps]));
+}
+
+fn take_place_late(world: *World, run: *Run, places: *u8, index: u8) Error!void {
+    if (index == 1) for (0..5) |_| {
+        _ = try await(world.quote());
+    };
+    try await(take_place(world, run, places, index));
+}
+
+fn take_place(world: *World, run: *Run, places: *u8, index: u8) Error!void {
+    try await(run.step_for("run", parcel_id(index), world.act(run, 1)));
+    const place = places.*;
+    places.* += 1;
+    try await(run.step_for("place", parcel_id(place), world.act(run, index)));
+}
 
 /// Asks a service with no step around the call.
 pub fn no_step(world: *World, _: *Run, _: Count) Error!void {

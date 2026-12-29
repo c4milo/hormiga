@@ -23,6 +23,7 @@ pub const Uuid = stdx.uuid.Uuid;
 
 test {
     _ = @import("key.zig");
+    _ = @import("progress.zig");
     _ = @import("storage.zig");
     _ = @import("value.zig");
 }

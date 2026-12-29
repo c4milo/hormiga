@@ -8,7 +8,7 @@ const storage_port = @import("storage_port.zig");
 const event_module = @import("event.zig");
 const Job = @import("workflow.zig").Job;
 const progress_module = @import("progress.zig");
-const step_state = @import("step_state.zig");
+const known_step = @import("known_step.zig");
 
 const Progress = progress_module.Progress;
 const Event = event_module.Event;
@@ -72,8 +72,9 @@ pub const Execution = struct {
     is_superseded: bool,
     /// An event that names no step gets this one when no step calls or waits any more. It caused the pause, or the
     /// workflow waited for it when it was told to stop.
-    stopped_step: ?step_state.Names,
-    /// The most retries of a step that the function left without a result when it was told to stop. Zero until then.
+    stopped_step: ?known_step.Names,
+    /// The retries that the record gets with each save, from the steps that the function left without a result. Zero while
+    /// the function runs.
     unfinished_retries: u32,
     /// When to say that the workflow is stuck.
     stuck_at_ms: u64,
@@ -170,12 +171,24 @@ pub const Execution = struct {
         const progress = &execution.progress;
         progress.begin_poll(now_ms);
         if (execution.poll_job()) |ended| {
-            execution.departure = if (ended) |ending| .{ .end = ending } else |err| .{ .pause = err };
+            execution.departure = if (ended) |ending| execution.depart_after(ending) else |err| .{ .pause = err };
             return execution.end_job();
         }
+        progress.end_poll();
         if (progress.is_stalled()) return execution.pause_job();
         execution.report_retries();
-        return progress.can_start() or execution.can_begin_save(now_ms);
+        return progress.can_release() or progress.can_start() or execution.can_begin_save(now_ms);
+    }
+
+    /// The function has a result. It counts only if nothing pauses the run.
+    fn depart_after(execution: *Execution, ending: storage.Ending) Departure {
+        if (execution.progress.check_end()) return .{ .end = ending };
+        const pause = &execution.progress.pause_error.?;
+        execution.stopped_step = pause.step;
+        // The pause waits as long as the step that waited longest, also after the last saves.
+        execution.unfinished_retries = execution.progress.most_retries() -| 1;
+        execution.record.retries = @max(execution.record.retries, execution.unfinished_retries);
+        return .{ .pause = pause.err };
     }
 
     fn poll_job(execution: *Execution) ?anyerror!storage.Ending {
@@ -196,14 +209,12 @@ pub const Execution = struct {
         const is_reported = waiting.is_reported;
         waiting.is_reported = true;
         execution.report_retries();
-        const next_retry_ms = progress.next_retry_ms();
-        // Without a next try, the function no longer polls its steps.
-        execution.try_at_ms = if (next_retry_ms == std.math.maxInt(u64)) progress.now_ms else next_retry_ms;
+        execution.try_at_ms = progress.next_retry_ms();
         execution.retry_delay_ms = execution.try_at_ms - progress.now_ms;
-        return execution.stop_job(.{ .wait = .{ .err = waiting.last_error, .is_reported = is_reported } }, waiting.names());
+        return execution.stop_job(.{ .wait = .{ .err = waiting.last_error, .is_reported = is_reported } }, waiting.names);
     }
 
-    fn stop_job(execution: *Execution, departure: Departure, step: ?step_state.Names) bool {
+    fn stop_job(execution: *Execution, departure: Departure, step: ?known_step.Names) bool {
         execution.departure = departure;
         execution.stopped_step = step;
         execution.unfinished_retries = execution.progress.most_retries();
@@ -222,7 +233,7 @@ pub const Execution = struct {
     }
 
     fn end_job(execution: *Execution) bool {
-        // The steps lie in the memory of the function.
+        // The function has ended, so none of its steps calls or waits any more.
         execution.progress.active = .{};
         execution.state = .drains;
         return true;
@@ -418,7 +429,7 @@ pub const Execution = struct {
 
     /// Reports each try without an answer once. A step whose tries reach the limit makes the workflow stuck.
     fn report_retries(execution: *Execution) void {
-        var steps = execution.progress.active_steps();
+        var steps = execution.progress.tried_steps();
         while (steps.next()) |step| {
             if (step.phase != .waits or step.is_reported) continue;
             step.is_reported = true;
@@ -427,11 +438,11 @@ pub const Execution = struct {
         }
     }
 
-    fn emit_step(execution: *Execution, name: Event.Name, step: *const step_state.State) void {
+    fn emit_step(execution: *Execution, name: Event.Name, step: *const known_step.KnownStep) void {
         execution.emit(.{
             .name = name,
-            .step = step.name,
-            .step_id = step.id,
+            .step = step.names.name.slice(),
+            .step_id = step.names.id,
             .error_name = @errorName(step.last_error),
             .failed_attempts = step.failed_attempts,
             .retry_delay_ms = if (name == .retry_scheduled) step.retry_delay_ms else 0,
@@ -448,8 +459,8 @@ pub const Execution = struct {
         whole.version = record.version;
         if (whole.step.len == 0) {
             if (execution.progress.oldest()) |step| {
-                whole.step = step.name;
-                whole.step_id = step.id;
+                whole.step = step.names.name.slice();
+                whole.step_id = step.names.id;
             } else if (execution.stopped_step) |*step| {
                 whole.step = step.name.slice();
                 whole.step_id = step.id;
@@ -471,6 +482,6 @@ pub const Execution = struct {
     }
 };
 
-fn names_of(step: ?*const step_state.State) ?step_state.Names {
-    return (step orelse return null).names();
+fn names_of(step: ?*const known_step.KnownStep) ?known_step.Names {
+    return (step orelse return null).names;
 }

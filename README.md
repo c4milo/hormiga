@@ -203,7 +203,7 @@ for (order.parcels) |parcel| {
 ```
 
 A name has 1 to 64 bytes and no slash. PostgreSQL and S3 also need it to be UTF-8 text, and PostgreSQL takes no zero
-byte. A step cannot start inside another step.
+byte. The call of a step cannot start another step or wait for one: the workflow pauses with `StepInsideStep`.
 
 ### Run steps in parallel
 
@@ -228,18 +228,20 @@ try await(all.all(&parcels));
   others run. When no other step runs or waits for its turn, the workflow leaves the process until the first of the next
   tries. Then each step without a result is tried again, also one with a longer wait of its own.
 - Wait for an outside service only inside a step. When the workflow leaves the process for the next try of a step, it
-  stops a call outside a step, and the next run starts that call again.
-- If the IDs of steps come from an input, check that no two are equal before the steps start. Hormiga refuses the second
-  step with one name and ID in a run. But if the first one was saved, the next run can give its result to the other one.
+  stops a call outside a step, and the next run starts that call again. If such a call takes over a minute, it can also
+  keep a run from its next saved step for too long. Then each new run pauses with `StepNotAwaited`.
+- If two steps have one name and ID, the first one to start keeps them in every run. The other one never gets the
+  result of the first one: the workflow pauses with `StepNameUsedTwice`.
 - After an error that pauses the workflow, such as `StepNameUsedTwice`, no more steps start. The workflow pauses when the
-  calls that already run have ended.
+  calls of the other steps that it still polls have ended.
 - After a crash, a step with a saved result returns it. Each other step runs, even if its call had ended, because its
   result was not saved.
 - Each try of a step starts with a copy of its call. Keep the state of a try, such as `is_sent`, in the call itself.
-- Call `run.key()` only inside `wait_poll` or `wait_stop` of a call. There Hormiga knows which step asks. The text lives
-  as long as the call, so a callback can use it later.
-- If you write your own `all`, wait until each step has ended, also after one of them gave an error. Do not move a step
-  in memory after its first poll.
+- Call `run.key()` only inside `wait_poll` or `wait_stop` of the call of a step. There Hormiga knows which step asks, and
+  anywhere else the program stops with a panic. The text lives as long as the call, so a callback can use it later.
+- If you write your own `all`, let each of its polls poll every call that has not ended, also after another one gave an
+  error. Do not move a call after its first poll. Otherwise the workflow pauses with `StepNotAwaited` or `StepMoved`.
+  Hormiga cannot stop a call that nothing polls any more, so a late callback could still write to its memory.
 
 ### What an input or a result can be
 
@@ -254,12 +256,16 @@ Hormiga runs your function more than once, so:
 1. Make each step safe to repeat. Send `run.key()` to services that take an
    [idempotency key](https://docs.stripe.com/api/idempotent_requests), so that they do the work once. For your own database, use a write that changes nothing the second time.
 2. Decide only from the input and from saved results. Read the time or make a random number inside a step.
-   Otherwise the next run can take another path than the first. If steps run at the same time, do not decide by which
-   one ended first, because the next run can have another order.
+   Otherwise the next run can take another path than the first. You can decide by which of several steps ended first,
+   because each run gives the saved results back in the order in which they were saved. But wait for the other steps too.
+   If the workflow goes on or ends without them, it pauses with `StepNotAwaited`.
 3. Do not undo work in `defer` or `errdefer`. They also run when the program stops.
 4. Do not return a secret from a step, or put one in the input. Both are saved as readable JSON.
 5. Give a changed workflow a new version. Register the old function beside the new one until no workflow of
-   the old version is left.
+   the old version is left. If you change a function without a new version, do not remove a step that a workflow has
+   saved, add a step before it, or change the order of the steps. Otherwise a step can wait for a result that was
+   saved after that of a step that the function has not polled. Hormiga does not give it that result, and the workflow
+   pauses with `StepNotAwaited` after a minute. If no step waits like this, Hormiga does not notice the change.
 
 A new field with a default value in an input or a result needs no new version. During a deploy, a process with the
 old code can find the new field. It then leaves the workflow to a process with the new code.
@@ -490,7 +496,8 @@ overwrite the work of the next one.
 - lets a process sleep past its lease, and wakes it after another one has gone on;
 - lets two processes take turns, with a clock that jumps, in 300 random orders;
 - gives the engine a storage that answers late, and a step that never answers;
-- does the first four again with a workflow whose steps run in parallel.
+- does the first four again with a workflow whose steps run in parallel;
+- crashes a workflow that decides by which step ended first, and checks that the next run decides the same.
 
 After each crash and each failure, the saved result must match what the outside services did.
 

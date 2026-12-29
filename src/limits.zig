@@ -31,6 +31,8 @@ pub const lease_renew_interval_ms: u64 = 10_000;
 pub const stuck_failed_attempts: u32 = 10;
 /// The time without a finished step that makes a workflow stuck.
 pub const stuck_ms: u64 = 900_000;
+/// How long a run waits until its function polls the next saved step, if the function waits for a later step already.
+pub const missing_step_timeout_ms: u64 = 60_000;
 
 /// How often one poll lets a workflow go on, so that none of them holds the event loop.
 pub const turns_per_poll_max: usize = 64;
