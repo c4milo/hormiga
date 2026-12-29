@@ -9,7 +9,7 @@ const uuid_bytes = stdx.uuid.constants.text_len;
 const text_bytes_max = @max(limits.kind_bytes_max, limits.step_name_bytes_max);
 const Texts = struct { kind: [limits.kind_bytes_max]u8, name: [limits.step_name_bytes_max]u8 };
 
-/// Any parts that `key.is_part` lets through. The build and `Progress.begin_step` refuse others.
+/// Any parts that `key.is_part` lets through. The build and `Progress.find_saved` refuse others.
 fn any_parts(texts: *const Texts) key.Parts {
     return .{
         .kind = any_part(&texts.kind),
