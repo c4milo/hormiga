@@ -52,6 +52,8 @@ const Call = struct {
     is_sent: bool = false,
 
     pub const WaitResult = Error!u32;
+    /// For steps in parallel: this call does not wait for the result of another call.
+    pub const waits_for_promise = false;
 
     pub fn wait_poll(call: *Call) ?WaitResult {
         if (call.is_sent) return call.answer();

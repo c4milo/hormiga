@@ -30,6 +30,24 @@ pub fn add(b: *std.Build, step: *std.Build.Step, options: Options) void {
     if (options.s3) |s3| add_s3(b, step, options, .{ .storage = s3, .world = world, .workflows = workflows }, filters);
     const program = b.addTest(.{ .name = "test", .root_module = system, .filters = filters });
     step.dependOn(&b.addRunArtifact(program).step);
+    add_refused(b, step, options);
+}
+
+/// Programs that must not compile. Each one is a file in test/refused/, with the end of the message that it must give.
+const refused = [_]struct { name: []const u8, message: []const u8 }{
+    .{ .name = "call_waits_for_promise", .message = "move that `all` into the workflow and make each of its calls a step" },
+    .{ .name = "call_without_declaration", .message = "for a type that runs no call and polls no promise" },
+    .{ .name = "deadlock_as_terminal_error", .message = "error.Deadlock is no terminal error: hormiga or oruga gives it a meaning" },
+};
+
+fn add_refused(b: *std.Build, step: *std.Build.Step, options: Options) void {
+    for (refused) |mistake| {
+        const root = b.path(b.fmt("test/refused/{s}.zig", .{mistake.name}));
+        const compile = b.addObject(.{ .name = mistake.name, .root_module = create(b, options, root) });
+        compile.root_module.addImport("oruga", options.oruga);
+        compile.expect_errors = .{ .contains = mistake.message };
+        step.dependOn(&compile.step);
+    }
 }
 
 fn create(b: *std.Build, options: Options, root: std.Build.LazyPath) *std.Build.Module {

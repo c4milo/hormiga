@@ -2,12 +2,8 @@
 //! process at a chosen point.
 const std = @import("std");
 const hormiga = @import("hormiga");
-const all_module = @import("all.zig");
 
 pub const Uuid = hormiga.Uuid;
-pub const all = all_module.all;
-pub const all_max = all_module.calls_max;
-pub const Call = all_module.Call;
 
 /// Counts the points at which a process can end. A storage call and a service call have two points each:
 /// before the work, and after it but before anyone hears the answer.
@@ -173,6 +169,7 @@ const Quote = struct {
     price: ?u32 = null,
 
     pub const WaitResult = ServiceError!u32;
+    pub const waits_for_promise = false;
 
     pub fn wait_poll(quote: *Quote) ?WaitResult {
         if (quote.price) |price| return price;
@@ -191,6 +188,7 @@ fn Act(comptime RunPointer: type) type {
         request: Request,
 
         pub const WaitResult = ServiceError!void;
+        pub const waits_for_promise = false;
 
         pub fn wait_poll(act: *@This()) ?WaitResult {
             const result = act.request.poll(act.run.key()) orelse return null;
