@@ -5,6 +5,8 @@ uses it.
 
 ## Read before you change behaviour
 
+- `REVIEW.md`, before you review a pull request or ask for a review: who reviews what, and what stops
+  a merge.
 - `README.md`: the words, the rules for a workflow, and the limits.
 - `src/storage.zig`: what each storage must hold. Each guarantee of the library rests on it.
 
