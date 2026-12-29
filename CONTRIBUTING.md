@@ -76,6 +76,6 @@ zig build prove -Dsapo
 | [src/memory/](src/memory) | The storage in memory |
 | [src/postgres/](src/postgres) | The storage in PostgreSQL. Its SQL is in `sql/` |
 | [src/s3/](src/s3) | The storage in S3 |
-| [test/](test) | The tests with whole workflows, and the crashes |
+| [test/](test) | The tests with whole workflows, and the crashes. `refused/` has the programs that must not compile |
 | [examples/order/](examples/order) | A whole program, which the README shows |
 | [build/](build) and [tools/](tools) | The steps of the build, the linters, and the install script of CI |

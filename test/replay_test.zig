@@ -221,3 +221,35 @@ test "each failed step has its event when they all fail in the poll that finds a
     // Each of the two runs reported two steps, and the first one has paused.
     try std.testing.expectEqual(2 * 2 + 1, case.shop.world.events.get(.retry_scheduled));
 }
+
+test "a step that needs the result of another step gets the same one in each run" {
+    const steps = 4;
+    var point: u32 = 0;
+    while (true) : (point += 1) {
+        errdefer std.debug.print("a crash at point {d}\n", .{point});
+        var shop: shop_module.Shop = undefined;
+        try shop.init();
+        defer shop.deinit();
+        try start(shop_module.Chain, &shop, .{ .steps = steps });
+        try crash_test.run_process(shop_module.Shop, shop_module.Chain, &shop, point);
+        const crashed = shop.world.fuse.is_burnt;
+        try crash_test.run_process(shop_module.Shop, shop_module.Chain, &shop, null);
+        const workflow = try shop.saved(shop_module.Chain, id(1));
+        try std.testing.expectEqual(.completed, workflow.ending.?);
+        try std.testing.expectEqual(steps, workflow.step_count);
+        try std.testing.expectEqual(steps, shop.world.effect_count);
+        // A process that ends leaves its call behind, so only a whole run says how many ran at once.
+        if (!crashed) return std.testing.expectEqual(1, shop.world.running_max);
+    }
+}
+
+test "branches that wait for each other pause the workflow, and their steps are saved" {
+    var case: Case = undefined;
+    try case.init(shop_module.Deadlock, .{ .steps = 0 });
+    defer case.deinit();
+    try expect_pause(&case, shop_module.Deadlock, "Deadlock", null);
+    const workflow = try case.shop.saved(shop_module.Deadlock, id(1));
+    try std.testing.expectEqual(2, workflow.step_count);
+    try std.testing.expectEqual(2, case.shop.world.calls);
+    try std.testing.expect(workflow.failed_attempts >= 3);
+}

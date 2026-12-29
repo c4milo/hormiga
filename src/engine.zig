@@ -148,6 +148,8 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             call: ?storage_module.Pending(Storage, "start") = null,
 
             pub const WaitResult = (Storage.Error || value.WriteError)!storage_module.Started;
+            /// For oruga. A storage waits for no promise.
+            pub const waits_for_promise = false;
 
             pub fn wait_poll(pending: *Start) ?WaitResult {
                 if (pending.is_too_long) return error.ValueUnwritable;

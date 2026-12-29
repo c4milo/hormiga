@@ -25,6 +25,8 @@ pub fn FindStatus(comptime Storage: type, comptime Workflow: type) type {
         features: stdx.platform.CpuFeatures,
 
         pub const WaitResult = (Storage.Error || value.ReadError)!Status(Workflow);
+        /// For oruga. A storage waits for no promise.
+        pub const waits_for_promise = false;
 
         pub fn wait_poll(pending: *@This()) ?WaitResult {
             const answer = pending.call.wait_poll() orelse return null;

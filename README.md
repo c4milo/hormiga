@@ -160,6 +160,8 @@ const Charge = struct {
     is_sent: bool = false,
 
     pub const WaitResult = error{ CardDeclined, NoAnswer }!u32;
+    /// For steps in parallel: this call does not wait for the result of another call.
+    pub const waits_for_promise = false;
 
     pub fn wait_poll(charge: *Charge) ?WaitResult {
         if (charge.is_sent) return charge.bank.answer();
@@ -208,20 +210,34 @@ byte. The call of a step cannot start another step or wait for one: the workflow
 ### Run steps in parallel
 
 Several steps of one workflow can run at the same time. Put each one in a function of its own, and wait for all of
-those calls together. Hormiga has no function for this yet, so copy [all.zig](test/all.zig), which takes up to 255 calls.
-Give it to `orders` in `build.zig` as a module of its own, as `shop` above, and import it with `@import("all")`:
+those calls with `all` from Oruga. Each call needs an `oruga.Promise`, which keeps its result:
 
 ```zig
-fn send_one(shop: *Shop, run: *Run, parcel: hormiga.Uuid) Error!void {
-    _ = try await(run.step_for("send a parcel", parcel, shop.send_parcel(run, parcel)));
+const oruga = @import("oruga");
+const await = oruga.await;
+
+// `all` can end with `error.Deadlock`.
+const Error = Run.Error || error{ NoAnswer, Deadlock };
+
+fn send_one(shop: *Shop, run: *Run, parcel: hormiga.Uuid) Error!u32 {
+    return try await(run.step_for("send a parcel", parcel, shop.send_parcel(run, parcel)));
 }
 
 // In the workflow:
-var parcels: [3]all.Call(send_one) = undefined;
-for (&parcels, order.parcels) |*call, parcel| call.* = send_one(shop, run, parcel);
-try await(all.all(&parcels));
+var sent: [3]oruga.Promise(Error!u32) = @splat(.{});
+var calls: [3]oruga.Call(send_one) = undefined;
+for (&calls, order.parcels) |*call, parcel| call.* = send_one(shop, run, parcel);
+try await(oruga.all(&calls, &sent));
+const first = try await(&sent[0]);
 ```
 
+- A function can use the result of another one. Give it the address of the promise that it needs, such as `&sent[0]`,
+  and write `try await(promise)` before its step. A copy that you make before the call ends never gets the result.
+- If the functions can only wait for each other, `all` ends with `error.Deadlock`, and the workflow pauses.
+- In an `all`, a step does not compile if its call waits for a promise, even if an `all` inside that call runs the
+  promise. Wait for the promise before the step, and give its result to the call.
+- In an `all`, a `defer` or an `errdefer`, the call of a step must declare `waits_for_promise`, as `Charge` above does.
+  The functions that Oruga translates have it already.
 - At most 16 steps of a workflow run at once, and the others wait for their turn. `concurrent_steps_max` in the options
   of the engine changes the number.
 - A terminal error or a failed try does not stop the other steps. A step without an answer is tried again while the
@@ -239,9 +255,10 @@ try await(all.all(&parcels));
 - Each try of a step starts with a copy of its call. Keep the state of a try, such as `is_sent`, in the call itself.
 - Call `run.key()` only inside `wait_poll` or `wait_stop` of the call of a step. There Hormiga knows which step asks, and
   anywhere else the program stops with a panic. The text lives as long as the call, so a callback can use it later.
-- If you write your own `all`, let each of its polls poll every call that has not ended, also after another one gave an
-  error. Do not move a call after its first poll. Otherwise the workflow pauses with `StepNotAwaited` or `StepMoved`.
-  Hormiga cannot stop a call that nothing polls any more, so a late callback could still write to its memory.
+- Use `all` from Oruga and not your own. If you poll steps by hand, poll every step that has started and has not ended
+  in each poll of the workflow, and do not move a step after its first poll. Otherwise the workflow pauses with
+  `StepNotAwaited` or `StepMoved`. Hormiga cannot stop a call that nothing polls any more, so a late callback could
+  still write to its memory.
 
 ### What an input or a result can be
 

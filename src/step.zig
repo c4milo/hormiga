@@ -11,6 +11,8 @@ pub fn Step(comptime TerminalErrors: type, comptime Call: type) type {
         const Value = Payload(Call.WaitResult);
 
         pub const WaitResult = (TerminalErrors || error{Stopped})!Value;
+        /// oruga reads it for a step in an `all`, a `defer` or an `errdefer`, and only there.
+        pub const waits_for_promise = refuse_promise_wait(Call);
 
         state: State,
         /// The call before its first poll. Each try starts with a copy of it.
@@ -52,6 +54,16 @@ pub fn Step(comptime TerminalErrors: type, comptime Call: type) type {
             step.call.wait_stop();
         }
     };
+}
+
+/// Refuses a call that waits for a promise. It would keep its place among the steps that run at once, and the step that
+/// gives the promise its result could need that place.
+fn refuse_promise_wait(comptime Call: type) bool {
+    if (!@hasDecl(Call, "waits_for_promise"))
+        @compileError(@typeName(Call) ++ " must declare waits_for_promise. For a type that runs a call of type T, write `pub const waits_for_promise = oruga.has_promise_wait(T);`. Write `pub const waits_for_promise = false;` for a type that runs no call and polls no promise");
+    if (Call.waits_for_promise)
+        @compileError(@typeName(Call) ++ " waits for a promise, and the call of a step cannot do so. Wait for the promise before the step, and give its result to the call. If an `all` inside the call runs the promise, move that `all` into the workflow and make each of its calls a step");
+    return false;
 }
 
 /// The call has ended: asks for the save of its answer, or for a new try when it has none.

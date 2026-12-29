@@ -60,8 +60,8 @@ fn check_terminal_errors(comptime TerminalErrors: type) void {
         @compileError("give Run the errors that are an answer, such as error{NameTaken}, or error{}");
     for (info.error_set.?) |terminal_error| {
         if (terminal_error.name.len > limits.error_name_bytes_max) @compileError("error." ++ terminal_error.name ++ " has a name that is too long to save");
-        for ([_][]const u8{ "NotReady", "Stopped" }) |taken| {
-            if (std.mem.eql(u8, terminal_error.name, taken)) @compileError("error." ++ taken ++ " is no terminal error: the library gives it a meaning");
+        for ([_][]const u8{ "Deadlock", "NotReady", "Stopped" }) |taken| {
+            if (std.mem.eql(u8, terminal_error.name, taken)) @compileError("error." ++ taken ++ " is no terminal error: hormiga or oruga gives it a meaning");
         }
     }
 }

@@ -13,6 +13,8 @@ pub const ShipOrderInParallel = hormiga.Workflow("ship order in parallel", 1, wo
 pub const ShipOrder2 = hormiga.Workflow("ship order", 2, workflows.ship_order_2);
 pub const Count = hormiga.Workflow("count", 1, workflows.count);
 pub const CountInParallel = hormiga.Workflow("count in parallel", 1, workflows.count_in_parallel);
+pub const Chain = hormiga.Workflow("chain", 1, workflows.chain);
+pub const Deadlock = hormiga.Workflow("deadlock", 1, workflows.deadlock);
 pub const SameNameInParallel = hormiga.Workflow("same name in parallel", 1, workflows.same_name_in_parallel);
 pub const SameNameLate = hormiga.Workflow("same name late", 1, workflows.same_name_late);
 pub const SameName = hormiga.Workflow("same name", 1, workflows.same_name);
@@ -118,6 +120,8 @@ pub fn ShopOn(comptime Backing: type) type {
             ShipOrder2,
             Count,
             CountInParallel,
+            Chain,
+            Deadlock,
             SameNameInParallel,
             SameNameLate,
             SameName,

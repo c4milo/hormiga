@@ -25,8 +25,8 @@
         // Translates the workflows of the tests. Only hormiga's own build asks for it. A program that
         // writes its workflows with `await` has its own.
         .oruga = .{
-            .url = "git+https://github.com/c4milo/oruga#9c908339aba502135962befd168c345399b3a242",
-            .hash = "oruga-0.2.1-KnCDO7d3BAAbRf7wjJ23XuqrP9cYuzjaJrX_QXsN0O_m",
+            .url = "git+https://github.com/c4milo/oruga#d92877e9295582779355e8c0b83601ad4018e79c",
+            .hash = "oruga-0.2.1-KnCDO8HVBAC4Bla-FtWlmadz4tNSUYbsAJoacBpqMMgJ",
             .lazy = true,
         },
         // Proves small rules for every input, with CBMC. Only `zig build prove -Dsapo` asks for it, and no
