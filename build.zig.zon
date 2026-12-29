@@ -7,19 +7,19 @@
         // JSON, UUIDs, hashes and the features of the CPU. Pinned at the commit that trompa and colibri pin,
         // so that a program with all of them links one stdx.
         .stdx = .{
-            .url = "git+https://github.com/c4milo/stdx#937b0c08aae906e23faf1b1b74473e686730ab12",
-            .hash = "stdx-0.14.0-BD60tkoIdAB6kNR6_pV4Gs5Ayq_Vyhj6sjDgEIryhWYr",
+            .url = "git+https://github.com/c4milo/stdx#36423959ad0e642a4eb932214429f4aedfc67025",
+            .hash = "stdx-0.14.0-BD60tl5pegCQA9J0Z3NsWvDm0uX1354-IIkX7QH-sS0g",
         },
         // PostgreSQL, for the module `hormiga_postgres` alone. It pins the same stdx.
         .trompa = .{
-            .url = "git+https://github.com/c4milo/trompa#d347022310b8cfe04e5e9543a51d8c93db303001",
-            .hash = "trompa-0.5.0-PzA88bfTIQAiIMwvs6BsNQ6bCb5l8fjqIf4y0gAeEZtI",
+            .url = "git+https://github.com/c4milo/trompa#649a91565efc2b62b3c4e0ea5070f865b7223cf5",
+            .hash = "trompa-0.5.0-PzA88bfTIQDUIay2e_SJVZhfe2XIFqSTMPDtLeE7VPcf",
             .lazy = true,
         },
         // S3 and HTTP, for the module `hormiga_s3` alone. It pins the same stdx.
         .colibri = .{
-            .url = "git+https://github.com/c4milo/colibri#d4207bdda6bed3d8986f08c7aadb5fd9df86e93a",
-            .hash = "colibri-0.30.0-Wo-AvlG44QSHP9pHWg-y8GttAHVbmsj6QB6tDDV9wWDC",
+            .url = "git+https://github.com/c4milo/colibri#12e1e312f5e6677e6b4db5338fdaeaeb0485a198",
+            .hash = "colibri-0.30.0-Wo-AvgDc4gSGDn_C3PRGzQNYcQU-KrZSteLMhSVsZxWk",
             .lazy = true,
         },
         // Translates the workflows of the tests. Only hormiga's own build asks for it. A program that
