@@ -185,12 +185,14 @@ const Message = struct {
     condition: union(enum) { none, absent, matches: u64 } = .none,
 
     fn copy(request: *const client_module.Request) !Message {
+        // A field in `headers` can stay in the compression table of a proxy, and the session token is a secret.
+        try std.testing.expectEqual(0, request.headers.len);
         var message: Message = .{
             .method = try gpa.dupe(u8, request.method),
             .target = try gpa.dupe(u8, request.path),
             .body = try gpa.dupe(u8, request.body),
         };
-        for (request.headers) |header| {
+        for (request.never_indexed.headers) |header| {
             if (std.mem.eql(u8, header.name, "if-none-match")) message.condition = .absent;
             if (std.mem.eql(u8, header.name, "if-match"))
                 message.condition = .{ .matches = try std.fmt.parseInt(u64, std.mem.trim(u8, header.value, "\""), 16) };

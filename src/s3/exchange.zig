@@ -177,7 +177,8 @@ pub const Exchange = struct {
         exchange.request = .{
             .method = exchange.signed.method,
             .path = exchange.signed.target(),
-            .headers = exchange.signed.client_headers(),
+            // The session token is a secret, so no proxy may keep these fields in its compression table.
+            .never_indexed = .{ .headers = exchange.signed.client_headers() },
             .body = body,
         };
         exchange.response = .{ .headers = .{ .buffer = &exchange.headers }, .body = into };
