@@ -23,6 +23,7 @@ pub fn write(comptime T: type, value: *const T, into: *storage.Json, features: s
         .framing = .text,
         .whitespace = .minified,
         .null_members = .written,
+        .escapes = .required,
     }, features) catch return error.ValueUnwritable;
     into.len = @intCast(text.len);
 }
