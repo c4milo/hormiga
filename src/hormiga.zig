@@ -1,6 +1,6 @@
 //! hormiga: durable execution. A program writes a long job as one function made of named steps. The
-//! library saves the result of each step, so after a crash another process goes on from the first step
-//! that is not finished.
+//! library saves the result of each step, so after a crash another process runs only the steps that
+//! have no saved result.
 //!
 //! `Workflow` names a function, `Run` makes its steps, and `Engine` runs the workflows on the event loop
 //! of the program. A storage keeps them: `Memory`, or a type with the calls of `storage`.

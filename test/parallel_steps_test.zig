@@ -398,6 +398,72 @@ test "two steps with a step inside each pause the workflow" {
     try std.testing.expectEqualStrings("StepInsideStep", workflow.last_error.slice());
 }
 
+test "a run counts once when a step fails beside an error that pauses the workflow" {
+    var case: Case = undefined;
+    try case.init(shop_module.SameNameInParallel, .{ .steps = 0 });
+    defer case.deinit();
+    case.shop.world.unanswered = key_of(2);
+    try case.shop.round_until(&case.engine, .claimed, 4);
+    // Four runs reported the failed step, and three of them have paused.
+    try std.testing.expectEqual(4 + 3, case.shop.world.events.get(.retry_scheduled));
+    const workflow = try case.shop.saved(shop_module.SameNameInParallel, id(1));
+    try std.testing.expectEqual(3, workflow.failed_attempts);
+    try std.testing.expectEqualStrings("StepNameUsedTwice", workflow.last_error.slice());
+}
+
+test "an error that pauses the workflow waits as long as the step that waited longest" {
+    var case: Case = undefined;
+    try case.init(shop_module.SameNameLate, .{ .steps = 0 });
+    defer case.deinit();
+    const world = &case.shop.world;
+    world.unanswered = key_of(0);
+    world.slow = .{ .key = key_of(1), .until_ms = world.now_ms + 5_000 };
+    while (!std.mem.eql(u8, world.last_error.slice(), "StepNameUsedTwice")) try case.shop.round(&case.engine);
+    try std.testing.expect(world.last_wait_ms > 1_000);
+}
+
+test "a program that stops during a save keeps the long wait of a step" {
+    var case: Case = undefined;
+    try case.init(CountInParallel, .{ .steps = 2 });
+    defer case.deinit();
+    const world = &case.shop.world;
+    world.unanswered = key_of(0);
+    world.slow = .{ .key = key_of(1), .until_ms = world.now_ms + 5_000 };
+    case.shop.jump_ms_max = 1;
+    case.shop.storage.delays_ms.set(.save_step, 1_000);
+    while (case.shop.storage.calls.get(.save_step) == 0) try case.shop.round(&case.engine);
+    case.engine.stop();
+    try case.shop.round(&case.engine);
+    try std.testing.expectEqual(0, world.events.get(.step_completed));
+    while (!case.engine.is_idle()) try case.shop.round(&case.engine);
+    try std.testing.expectEqual(1, world.events.get(.step_completed));
+    case.engine.deinit(gpa);
+    case.engine = try case.shop.open(shop_module.Engine, 2);
+    try case.shop.round_until(&case.engine, .retry_scheduled, world.events.get(.retry_scheduled) + 1);
+    try std.testing.expect(world.last_wait_ms > 1_000);
+}
+
+test "a program that stops during a save forgets the waits of the saved step" {
+    var case: Case = undefined;
+    try case.init(shop_module.Count, .{ .steps = 2 });
+    defer case.deinit();
+    const world = &case.shop.world;
+    world.unanswered = key_of(0);
+    try case.shop.round_until(&case.engine, .retry_scheduled, 6);
+    world.unanswered = null;
+    case.shop.jump_ms_max = 1;
+    case.shop.storage.delays_ms.set(.save_step, 1_000);
+    while (case.shop.storage.calls.get(.save_step) == 0) try case.shop.round(&case.engine);
+    case.engine.stop();
+    while (!case.engine.is_idle()) try case.shop.round(&case.engine);
+    try std.testing.expectEqual(1, world.events.get(.step_completed));
+    world.unanswered = key_of(1);
+    case.engine.deinit(gpa);
+    case.engine = try case.shop.open(shop_module.Engine, 2);
+    try case.shop.round_until(&case.engine, .retry_scheduled, world.events.get(.retry_scheduled) + 1);
+    try std.testing.expect(world.last_wait_ms <= limits.retry_initial_interval_ms);
+}
+
 test "a step keeps its name when the program uses the bytes again" {
     var case: Case = undefined;
     try case.init(shop_module.OneNameBuffer, .{ .steps = 0 });

@@ -32,7 +32,7 @@ const Departure = union(enum) {
     end: storage.Ending,
     /// It goes on later, for this reason.
     pause: anyerror,
-    /// It goes on at `try_at_ms`, when a step of it has its next try.
+    /// It goes on at `try_at_ms`, for this reason. The record has the counts already.
     wait: struct { err: anyerror, is_reported: bool },
     /// Another process can go on at once.
     hand_over,
@@ -70,8 +70,11 @@ pub const Execution = struct {
     is_lost: bool,
     /// Another run saved a step that this one ran too, so this run must not go on with its own answer.
     is_superseded: bool,
-    /// The step that the workflow waited for when it was stopped.
+    /// An event that names no step gets this one when no step calls or waits any more. It caused the pause, or the
+    /// workflow waited for it when it was told to stop.
     stopped_step: ?step_state.Names,
+    /// The most retries of a step that the function left without a result when it was told to stop. Zero until then.
+    unfinished_retries: u32,
     /// When to say that the workflow is stuck.
     stuck_at_ms: u64,
     retry_delay_ms: u64,
@@ -108,6 +111,7 @@ pub const Execution = struct {
         execution.is_lost = false;
         execution.is_superseded = false;
         execution.stopped_step = null;
+        execution.unfinished_retries = 0;
         execution.stuck_at_ms = if (record.failed_attempts >= limits.stuck_failed_attempts) now_ms else record.last_step_ms + limits.stuck_ms;
         execution.due_ms = null;
         execution.emit(.{ .name = .claimed, .failed_attempts = record.failed_attempts });
@@ -181,7 +185,13 @@ pub const Execution = struct {
     /// No step can go on now, so the workflow leaves until its next try.
     fn pause_job(execution: *Execution) bool {
         const progress = &execution.progress;
-        if (progress.pause_error) |pause| return execution.stop_job(.{ .pause = pause.err }, pause.step);
+        if (progress.pause_error) |pause| {
+            execution.report_retries();
+            // The pause waits as long as the step that waited longest.
+            execution.record.retries = @max(execution.record.retries, progress.most_retries() -| 1);
+            execution.count_pause(pause.err, progress.now_ms);
+            return execution.stop_job(.{ .wait = .{ .err = pause.err, .is_reported = false } }, pause.step);
+        }
         const waiting = progress.most_failed_step().?;
         const is_reported = waiting.is_reported;
         waiting.is_reported = true;
@@ -196,6 +206,7 @@ pub const Execution = struct {
     fn stop_job(execution: *Execution, departure: Departure, step: ?step_state.Names) bool {
         execution.departure = departure;
         execution.stopped_step = step;
+        execution.unfinished_retries = execution.progress.most_retries();
         execution.progress.keep_counts();
         execution.progress.stopping = true;
         execution.job.calls.stop(execution.job.memory);
@@ -270,12 +281,13 @@ pub const Execution = struct {
         }
     }
 
-    /// The storage has the step. This does to the record what the storage did to the workflow.
+    /// The storage has the step. This does to the record what the storage did to the workflow, but
+    /// keeps the retries of the steps that this run leaves without a result.
     fn end_step(execution: *Execution, now_ms: u64) void {
         const record = &execution.record;
         const step = &record.steps[record.step_count];
         record.step_count += 1;
-        record.retries = 0;
+        record.retries = execution.unfinished_retries;
         record.failed_attempts = 0;
         record.last_error = .{};
         record.last_step_ms = now_ms;
@@ -373,8 +385,8 @@ pub const Execution = struct {
         };
     }
 
-    /// Keeps the lease while the function runs. A lease that ends stops the function, because another
-    /// process can have the workflow by then.
+    /// Keeps the lease until the function has ended and its finished steps are saved. A lease that ends stops both,
+    /// because another process can have the workflow by then.
     fn poll_renew_lease(execution: *Execution, now_ms: u64) void {
         if (execution.renew_lease.is_busy) {
             if (execution.renew_lease.poll()) |answer| execution.end_renew_lease(answer);
@@ -426,7 +438,8 @@ pub const Execution = struct {
         });
     }
 
-    /// Sends an event with the names of the workflow, and of the step that it waits for if the event names none.
+    /// Sends an event with the names of the workflow. An event that names no step gets the oldest one that calls or waits, or
+    /// else `stopped_step`.
     fn emit(execution: *Execution, event: Event) void {
         const record = &execution.record;
         var whole = event;

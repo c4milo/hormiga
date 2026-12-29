@@ -227,6 +227,10 @@ try await(all.all(&parcels));
 - A terminal error or a failed try does not stop the other steps. A step without an answer is tried again while the
   others run. When no other step runs or waits for its turn, the workflow leaves the process until the first of the next
   tries. Then each step without a result is tried again, also one with a longer wait of its own.
+- Wait for an outside service only inside a step. When the workflow leaves the process for the next try of a step, it
+  stops a call outside a step, and the next run starts that call again.
+- If the IDs of steps come from an input, check that no two are equal before the steps start. Hormiga refuses the second
+  step with one name and ID in a run. But if the first one was saved, the next run can give its result to the other one.
 - After an error that pauses the workflow, such as `StepNameUsedTwice`, no more steps start. The workflow pauses when the
   calls that already run have ended.
 - After a crash, a step with a saved result returns it. Each other step runs, even if its call had ended, because its
@@ -310,7 +314,7 @@ If another version of the workflow saved a result of another type, `status` give
 | Event | What it tells you |
 | --- | --- |
 | `claimed`, `step_completed`, `step_failed`, `completed`, `failed` | Normal progress. `step_failed` means that a step ended with a terminal error, which the workflow can handle. `failed` means that the workflow ended with one |
-| `retry_scheduled` | A try gave no answer. The event has the step, the error, the number of its failed tries since the workflow last finished a step, and the next wait |
+| `retry_scheduled` | A try gave no answer, or an error paused the workflow. The event has the step if there is one, the error, the next wait, and the number of failed tries of that step, or of pauses by an error, since the workflow last finished a step. In a new run, each number goes on from the highest one of the last run |
 | `stuck` | A step had too many failed tries, an error paused the workflow too many times, or no step finished for too long |
 | `abandoned` | No running program claims the workflow. Often its kind or version is no longer registered |
 | `lease_lost` | This process lost its lease, because it renewed it too late. Another process can claim the workflow |

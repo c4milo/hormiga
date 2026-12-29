@@ -58,7 +58,7 @@ pub const Progress = struct {
 
     /// The steps that call or wait for a new try, the oldest first.
     active: std.DoublyLinkedList = .{},
-    /// The steps whose call can end.
+    /// The steps whose call runs, without those that started a step inside them.
     running_count: usize = 0,
     /// The step whose call is polled now.
     current: ?*State = null,
@@ -223,11 +223,19 @@ pub const Progress = struct {
     pub fn keep_counts(progress: *const Progress) void {
         const step = progress.most_failed_step() orelse return;
         const record = progress.record;
-        record.failed_attempts = step.failed_attempts;
-        var steps = progress.active_steps();
-        while (steps.next()) |state| record.retries = @max(record.retries, state.retries);
+        record.retries = @max(record.retries, progress.most_retries());
+        record.failed_attempts = @max(record.failed_attempts, step.failed_attempts);
+        if (progress.pause_error != null) return;
         // The last try decides, so a step that was not tried in this run changes nothing.
         if (step.phase == .waits or step.has_failed()) record.last_error = retry.failure_name(step.last_error);
+    }
+
+    /// The retries of the step that has the most.
+    pub fn most_retries(progress: *const Progress) u32 {
+        var retries: u32 = 0;
+        var steps = progress.active_steps();
+        while (steps.next()) |state| retries = @max(retries, state.retries);
+        return retries;
     }
 
     pub fn oldest(progress: *const Progress) ?*State {
