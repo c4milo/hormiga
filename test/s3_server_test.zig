@@ -21,7 +21,8 @@ const clock_offset_ms = 600_000;
 
 /// Each test has its own part of the bucket.
 var prefixes: u32 = 0;
-var record: hormiga.storage.Record = undefined;
+var record_steps: [hormiga.limits.steps_max]hormiga.storage.StepRecord = undefined;
+var record: hormiga.storage.Record = storage_contract.empty_record(&record_steps);
 
 fn next_prefix(buffer: *[32]u8) ![]const u8 {
     prefixes += 1;
@@ -84,7 +85,7 @@ const ServerBacking = struct {
     pub fn init(backing: *ServerBacking) !void {
         try program.open();
         backing.prefix = try next_prefix(&backing.prefix_buffer);
-        backing.inner = try .init(gpa, .{ .client = &program.client, .endpoint = s3_program.endpoint(), .prefix = backing.prefix, .seed = prefixes });
+        backing.inner = try .init(gpa, .{ .client = &program.client, .endpoint = s3_program.endpoint(), .prefix = backing.prefix, .seed = prefixes, .steps_max = crash_test.many_steps });
         program.storages[0] = &backing.inner;
     }
 
@@ -115,20 +116,27 @@ test "the storage in a real store holds the contract" {
     try storage_contract.check_contract(Storage, two.contract());
 }
 
+test "a workflow with more steps than the default goes on in another process" {
+    try crash_test.check_many_steps(Shop);
+}
+
 test "a storage call that fails at each point does no harm" {
-    try crash_test.check_failures(Shop);
+    try crash_test.check_failures(Shop, shop_module.ShipOrder);
+    try crash_test.check_failures(Shop, shop_module.ShipOrderInParallel);
 }
 
 test "a workflow ends with the same terminal error after a crash at each point" {
-    try crash_test.check_crash_after_terminal_error(Shop);
+    try crash_test.check_crash_after_terminal_error(Shop, shop_module.ShipOrder);
+    try crash_test.check_crash_after_terminal_error(Shop, shop_module.ShipOrderInParallel);
 }
 
 test "of two processes that start or claim one workflow at once, one does it" {
     var two: TwoStorages = undefined;
     try two.init();
     defer two.deinit();
-    const records = try gpa.create([2]hormiga.storage.Record);
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     const first, const second = .{ &two.storages[0], &two.storages[1] };
     for (0..50) |round| {
         errdefer std.debug.print("round {d}\n", .{round});

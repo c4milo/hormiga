@@ -14,6 +14,26 @@ const polls_max = 2_000;
 const claims_max = 100;
 const registered = [_]storage.RegisteredWorkflow{.{ .kind = kind, .version = 1 }};
 
+/// A record without a value, whose steps go to `steps`.
+pub fn empty_record(steps: []storage.StepRecord) storage.Record {
+    var record: storage.Record = undefined;
+    record.steps = steps;
+    return record;
+}
+
+/// Two records with the memory of their steps.
+pub const TwoRecords = struct {
+    records: [2]storage.Record,
+    steps: [2][hormiga.limits.steps_max]storage.StepRecord,
+
+    /// `gpa.destroy` frees it.
+    pub fn create() !*TwoRecords {
+        const two = try gpa.create(TwoRecords);
+        for (&two.records, &two.steps) |*record, *steps| record.* = empty_record(steps);
+        return two;
+    }
+};
+
 pub fn Contract(comptime Storage: type) type {
     return struct {
         const Self = @This();
@@ -94,8 +114,9 @@ pub fn race(comptime Answer: type, calls: anytype, settle: *const fn () anyerror
 
 /// The storage holds no workflow, and has space for two workflows and two steps.
 pub fn check_contract(comptime Storage: type, contract: Contract(Storage)) !void {
-    const records = try gpa.create([2]storage.Record);
-    defer gpa.destroy(records);
+    const two: *TwoRecords = try .create();
+    defer gpa.destroy(two);
+    const records = &two.records;
     try std.testing.expectEqual(.not_found, try contract.status(.nil));
     try std.testing.expectEqual(.started, try contract.start(kind, 1));
     try std.testing.expectEqual(.running, try contract.status(.nil));
@@ -137,7 +158,8 @@ fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *s
     try std.testing.expectEqual(.saved, try contract.save(held.lease(), .nil, "Four"));
     try std.testing.expectEqual(.held, try contract.renew(held.lease(), 400));
     try std.testing.expectEqual(storage.Claimed{ .none_due = 400 }, try contract.claim(399, next));
-    try std.testing.expectEqual(.claimed, try contract.claim(400, next));
+    try check_too_many_steps(Storage, contract, next);
+    try std.testing.expectEqual(.claimed, try contract.claim(500, next));
     try check_steps(next, contract.epoch_ms);
 
     const lease = next.lease();
@@ -152,6 +174,14 @@ fn check_new_fence(comptime Storage: type, contract: Contract(Storage), held: *s
     const abandoned = (try contract.find_abandoned(11)).?;
     try std.testing.expectEqualStrings("another kind", abandoned.kind.slice());
     try std.testing.expectEqual(null, try contract.find_abandoned(10));
+}
+
+/// The engine takes one step, and the workflow has two.
+fn check_too_many_steps(comptime Storage: type, contract: Contract(Storage), record: *storage.Record) !void {
+    const steps = record.steps;
+    record.steps = steps[0..1];
+    defer record.steps = steps;
+    try std.testing.expectError(error.TooManySteps, contract.claim(400, record));
 }
 
 /// A save clears the counts, and the steps come back as they were saved first.

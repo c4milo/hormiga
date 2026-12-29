@@ -4,11 +4,10 @@ const std = @import("std");
 
 const proof_files = [_][]const u8{ "key_proofs.zig", "memory_proofs.zig", "retry_proofs.zig" };
 
-/// CBMC follows each byte, and a workflow has 64 steps of 4 KiB. The rules of the storage do not depend on
-/// these sizes, so the proofs read a copy of `src/` where the two are small.
+/// CBMC follows each byte, and a text has up to 4 KiB. The rules of the storage do not depend on
+/// this size, so the proofs read a copy of `src/` where it is small.
 const small_limits = [_][2][]const u8{
     .{ "json_bytes_max: usize = 4096;", "json_bytes_max: usize = 4;" },
-    .{ "steps_max: usize = 64;", "steps_max: usize = 2;" },
 };
 
 /// `build_file` is `build.zig` itself, whose manifest names sapo.

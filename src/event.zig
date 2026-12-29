@@ -8,11 +8,13 @@ pub const Event = struct {
     kind: []const u8 = "",
     id: stdx.uuid.Uuid = .nil,
     version: u32 = 0,
-    /// The step that ended, or that the workflow waits for. Empty when there is none.
+    /// The step that ended or that is tried again, or else the first one that the workflow waits for. Empty when there is
+    /// none.
     step: []const u8 = "",
     step_id: ?stdx.uuid.Uuid = null,
     error_name: []const u8 = "",
-    /// The tries without an answer since the last finished step.
+    /// The failed tries of the step since the last finished step of the workflow. The storage keeps one number for each
+    /// workflow, the highest, and each step starts with it when a process claims the workflow again.
     failed_attempts: u32 = 0,
     /// The wait before the next try.
     retry_delay_ms: u64 = 0,
@@ -26,11 +28,11 @@ pub const Event = struct {
         /// The step ended with a terminal error, which is saved. The workflow can handle it. A try that fails gives
         /// `retry_scheduled`.
         step_failed,
-        /// The workflow waits, and then goes on. `error_name` says why.
+        /// The workflow waits, and then goes on. `error_name` says why. If other steps still run, only the step waits.
         retry_scheduled,
-        /// The workflow had too many tries or too long a time with no finished step. The library goes
-        /// on with it. This event comes again at each try, or each 15 minutes while a step
-        /// runs.
+        /// A step had too many failed tries, or the workflow had no finished step for too long. The library goes on with
+        /// it. While this is so, the event comes again each time that a process claims the workflow, and each 15 minutes
+        /// while a process holds it.
         stuck,
         completed,
         /// The workflow ended with a terminal error, `error_name`.

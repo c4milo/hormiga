@@ -63,10 +63,10 @@ const StepLine = struct {
 /// Where the strings of a line lie.
 pub const Strings = [limits.head_bytes_max]u8;
 
-/// The bytes of one object. It has about 600 KiB, so do not copy it.
+/// The bytes of one object.
 pub const Document = struct {
     /// A response goes after the first `head_bytes_max` bytes, so that a longer first line has space.
-    bytes: [limits.head_bytes_max + limits.object_bytes_max]u8,
+    bytes: []u8,
     start: usize,
     steps_start: usize,
     end: usize,
@@ -130,7 +130,8 @@ pub const Document = struct {
     pub fn has_step(document: *const Document, name: []const u8, id: ?hormiga.Uuid, features: Features) Error!bool {
         var each = document.steps(features);
         var step: storage.StepRecord = undefined;
-        for (0..hormiga.limits.steps_max) |_| {
+        // A line has at least one byte, so there are no more lines than bytes.
+        for (0..document.bytes.len) |_| {
             if (!try each.next(&step)) return false;
             if (std.mem.eql(u8, step.name.slice(), name) and std.meta.eql(step.id, id)) return true;
         }
@@ -177,7 +178,8 @@ fn encode(comptime Line: type, line: *const Line, into: []u8, features: Features
 
 const testing = std.testing;
 const features_of_test: Features = .target();
-var test_document: Document = undefined;
+var test_bytes: [limits.document_bytes(hormiga.limits.steps_max)]u8 = undefined;
+var test_document: Document = .{ .bytes = &test_bytes, .start = 0, .steps_start = 0, .end = 0 };
 var test_strings: Strings = undefined;
 
 fn test_head(input: []const u8, outcome: []const u8) Head {
@@ -215,7 +217,7 @@ test "a workflow of the largest size fits, and comes back" {
         const id: hormiga.Uuid = .{ .bytes = @splat(@intCast(index)) };
         try document.add_step(&.{ .name = &name, .id = id, .ending = .failed, .text = &quotes, .now_ms = std.math.maxInt(u64) }, features_of_test);
     }
-    try testing.expect(document.text().len <= limits.object_bytes_max);
+    try testing.expect(document.text().len <= limits.object_bytes(hormiga.limits.steps_max));
     const head = try read_back(document);
     try testing.expectEqualStrings(&quotes, head.input);
     try testing.expectEqual(largest.fence, head.fence);

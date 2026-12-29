@@ -4,6 +4,7 @@ const colibri = @import("colibri");
 const hormiga = @import("hormiga");
 const hormiga_s3 = @import("hormiga_s3");
 const stdx = @import("stdx");
+const crash_test = @import("crash_test.zig");
 const object_store = @import("object_store.zig");
 const shop_module = @import("shop.zig");
 const storage_contract = @import("storage_contract.zig");
@@ -44,7 +45,7 @@ pub const Backing = struct {
     pub fn init(backing: *Backing) !void {
         backing.store = .{};
         // A process that ends in a test leaves its calls, so there is space for those of the next ones.
-        backing.inner = try .init(gpa, .{ .client = &backing.client, .endpoint = endpoint(), .prefix = prefix, .seed = 1 });
+        backing.inner = try .init(gpa, .{ .client = &backing.client, .endpoint = endpoint(), .prefix = prefix, .seed = 1, .steps_max = crash_test.many_steps });
         backing.client.init(&backing.store, &backing.inner);
     }
 

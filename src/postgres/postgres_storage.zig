@@ -11,7 +11,7 @@ const storage = hormiga.storage;
 
 /// A storage in PostgreSQL. `Client` is a client of trompa whose `statements` hold those of `statements.all`,
 /// and `ClientQueries` are its polled queries. A program that polls queries of its own gives those, so that one `take`
-/// serves both.
+/// serves both. Their `Error` must also hold `Malformed` and `TooManySteps`.
 pub fn Storage(comptime Client: type, comptime ClientQueries: type) type {
     return struct {
         const Self = @This();

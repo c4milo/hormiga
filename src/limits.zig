@@ -11,8 +11,10 @@ pub const step_name_bytes_max: usize = 64;
 pub const error_name_bytes_max: usize = 64;
 /// The bytes of an input or a result, as JSON.
 pub const json_bytes_max: usize = 4096;
-/// The finished steps of one workflow.
+/// The steps of one workflow, if `Engine.Options.steps_max` gives no other number.
 pub const steps_max: usize = 64;
+/// The steps of one workflow that run at once, if `Engine.Options.concurrent_steps_max` gives no other number.
+pub const concurrent_steps_max: usize = 16;
 
 /// The first wait before a new try. Each next one is twice as long.
 pub const retry_initial_interval_ms: u64 = 50;
@@ -24,7 +26,7 @@ pub const lease_ms: u64 = 30_000;
 /// How often a process renews its lease: three times in each lease, so one lost answer is no harm.
 pub const lease_renew_interval_ms: u64 = 10_000;
 
-/// The tries without an answer, since the last finished step, that make a workflow stuck.
+/// The failed tries of one step, since the workflow last finished a step, that make the workflow stuck.
 pub const stuck_failed_attempts: u32 = 10;
 /// The time without a finished step that makes a workflow stuck.
 pub const stuck_ms: u64 = 900_000;

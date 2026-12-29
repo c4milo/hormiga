@@ -17,8 +17,10 @@ pub const Error = error{
     /// The store refused the request. Often the bucket is not there, the access key lacks a permission, or the
     /// clock is wrong.
     StoreRefused,
-    /// A person changed an object to something that hormiga cannot read.
+    /// A person changed an object to something that hormiga cannot read, or it is larger than `Options.steps_max` allows.
     Malformed,
+    /// A workflow has more saved steps than the engine's `steps_max`.
+    TooManySteps,
     /// A kind, a name or an error to save is not UTF-8.
     TextNotUtf8,
 };
@@ -56,7 +58,7 @@ pub const Answer = enum {
     /// Nobody knows whether a write happened.
     unavailable,
     refused,
-    /// The object is empty, or larger than anything that hormiga writes.
+    /// The object is empty, or larger than `Options.steps_max` allows.
     malformed,
 };
 

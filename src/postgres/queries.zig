@@ -18,6 +18,8 @@ const Rules = struct {
         DatabaseRefused,
         /// The write is on the primary, and no standby has said that it has it.
         NotOnStandby,
+        /// A workflow has more saved steps than the engine's `steps_max`.
+        TooManySteps,
     };
 
     pub fn error_of(failure: *const trompa.Failure) Error {

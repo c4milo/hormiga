@@ -27,11 +27,19 @@ const line_members_bytes_max: usize = 512;
 pub const head_bytes_max: usize = 2 * escaped_json_bytes_max + escaped_byte_max * core.error_name_bytes_max + line_members_bytes_max;
 /// The bytes of the line of a step.
 pub const step_bytes_max: usize = escaped_json_bytes_max + escaped_byte_max * core.step_name_bytes_max + line_members_bytes_max;
-/// The bytes of the object of a workflow.
-pub const object_bytes_max: usize = head_bytes_max + core.steps_max * step_bytes_max;
+/// The bytes of the largest object of a workflow with this many steps.
+pub fn object_bytes(steps_max: usize) usize {
+    return head_bytes_max + steps_max * step_bytes_max;
+}
+/// The bytes of a `Document` for such an object. A listing goes into the same memory.
+pub fn document_bytes(steps_max: usize) usize {
+    return head_bytes_max + @max(object_bytes(steps_max), page_bytes_max);
+}
 
 /// The keys that one listing asks for.
 pub const page_keys_max: usize = 100;
+/// The bytes of a listing. A byte of a key can take three, and each key has a time, an entity tag and an owner.
+const page_bytes_max: usize = page_keys_max * (3 * key_bytes_max + 512);
 /// After this many requests, a `claim` goes on to no other workflow. The write that claims one, and its new tries, can
 /// still follow. The lease starts with the first request, so most of it must be left after the last.
 pub const claim_requests_max: u32 = 32;

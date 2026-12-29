@@ -1,5 +1,16 @@
 //! How long a workflow waits before a new try.
 const limits = @import("limits.zig");
+const storage = @import("storage.zig");
+
+/// A call that is only not ready yet has not failed.
+pub fn is_failure(err: anyerror) bool {
+    return err != error.NotReady;
+}
+
+/// The error to save, which is empty when nothing failed.
+pub fn failure_name(err: anyerror) storage.ErrorName {
+    return if (is_failure(err)) .cut(@errorName(err)) else .{};
+}
 
 /// Twice as long after each wait, up to the longest one. `random` takes up to half of it off, so that
 /// workflows that failed together do not all come back together.

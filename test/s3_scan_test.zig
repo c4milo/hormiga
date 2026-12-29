@@ -13,7 +13,8 @@ const kind = storage_contract.kind;
 const workflows = s3_shop.prefix ++ "workflows/";
 const unfinished = s3_shop.prefix ++ "unfinished/";
 
-var record: hormiga.storage.Record = undefined;
+var record_steps: [hormiga.limits.steps_max]hormiga.storage.StepRecord = undefined;
+var record: hormiga.storage.Record = storage_contract.empty_record(&record_steps);
 
 fn start_many(case: *Case, count: u32) !void {
     for (0..count) |index| {

@@ -24,7 +24,8 @@ test {
     _ = @import("s3_two_processes_test.zig");
 }
 
-var record: hormiga.storage.Record = undefined;
+var record_steps: [hormiga.limits.steps_max]hormiga.storage.StepRecord = undefined;
+var record: hormiga.storage.Record = storage_contract.empty_record(&record_steps);
 
 test "the storage in S3 holds the contract" {
     var case: Case = undefined;
@@ -34,23 +35,32 @@ test "the storage in S3 holds the contract" {
 }
 
 test "a crash at each point, and a second one at each point of the next process" {
-    try crash_test.check_two_crashes(Shop);
+    try crash_test.check_two_crashes(Shop, shop_module.ShipOrder);
+    try crash_test.check_two_crashes(Shop, shop_module.ShipOrderInParallel);
 }
 
 test "a workflow ends with the same terminal error after a crash at each point" {
-    try crash_test.check_crash_after_terminal_error(Shop);
+    try crash_test.check_crash_after_terminal_error(Shop, shop_module.ShipOrder);
+    try crash_test.check_crash_after_terminal_error(Shop, shop_module.ShipOrderInParallel);
+}
+
+test "a workflow with more steps than the default goes on in another process" {
+    try crash_test.check_many_steps(Shop);
 }
 
 test "a storage call that fails at each point does no harm" {
-    try crash_test.check_failures(Shop);
+    try crash_test.check_failures(Shop, shop_module.ShipOrder);
+    try crash_test.check_failures(Shop, shop_module.ShipOrderInParallel);
 }
 
 test "a process that sleeps past its lease writes nothing more" {
-    try crash_test.check_sleeper(Shop);
+    try crash_test.check_sleeper(Shop, shop_module.ShipOrder);
+    try crash_test.check_sleeper(Shop, shop_module.ShipOrderInParallel);
 }
 
 test "two processes with clocks that jump still do the work once" {
-    try crash_test.check_two_processes(Shop);
+    try crash_test.check_two_processes(Shop, shop_module.ShipOrder);
+    try crash_test.check_two_processes(Shop, shop_module.ShipOrderInParallel);
 }
 
 /// Ships an order while the request with this number has this fault. Gives the number of requests.
@@ -66,8 +76,8 @@ fn ship_with(fault: Fault, number: u32) !u32 {
     // Whatever happened to the first start, the second one is safe.
     _ = shop.start(&starter, ShipOrder, id(1), shop_module.order) catch {};
     _ = try shop.start(&starter, ShipOrder, id(1), shop_module.order);
-    try crash_test.run_process(Shop, &shop, null);
-    try crash_test.check_shipped(&shop);
+    try crash_test.run_process(Shop, ShipOrder, &shop, null);
+    try crash_test.check_shipped(ShipOrder, &shop);
     // The next claim finds nothing, and deletes a mark that is left.
     var idle = try shop.open(Shop.Engine, 1);
     defer idle.deinit(gpa);
@@ -116,8 +126,9 @@ test "of two processes that claim one workflow at once, one gets it" {
     const contract: Contract = .{ .storage = &processes[0].storage, .settle = s3_shop.settle };
     _ = try contract.start(kind, 1);
 
-    const records = try gpa.create([2]hormiga.storage.Record);
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     const request: hormiga.storage.ClaimRequest = .{ .registered_workflows = &.{.{ .kind = kind, .version = 1 }}, .now_ms = 10, .lease_until_ms = 110 };
     var claims = [_]@TypeOf(processes[0].storage.claim(request, &records[0])){ processes[0].storage.claim(request, &records[0]), processes[1].storage.claim(request, &records[1]) };
     s3_shop.second = &processes[1].client;

@@ -9,7 +9,8 @@
 //!   start          A second start with the same kind and ID changes nothing.
 //!   claim          One process gets the workflow, with a fence that is one more than the last. It gives
 //!                  only a kind and a version that are in `ClaimRequest.registered_workflows`, and no more than
-//!                  `limits.steps_max` steps.
+//!                  `Record.steps.len` steps. For a workflow with more, it gives
+//!                  `error.TooManySteps`, before or after it saves the new lease.
 //!   save_step      The first save of a step wins, and an old fence is refused. A save sets `retries` and
 //!                  `failed_attempts` to zero, clears `last_error`, and sets `last_step_ms`.
 //!   retry          An old fence is refused.
@@ -17,6 +18,8 @@
 //!   end            Once, and an old fence is refused.
 //!   find_abandoned Gives the workflow that has been due for the longest time. Changes nothing.
 //!   find_status    Gives what `end` saved, or says that the workflow is running or was not found. Changes nothing.
+//! If a storage has its own limit of steps for one workflow, it has a field `steps_max`, and `Engine.init` asserts that the
+//! engine's `steps_max` is not higher.
 //! A fence never goes back. An ended workflow is never claimed, and refuses each later write.
 const std = @import("std");
 const stdx = @import("stdx");
@@ -153,7 +156,7 @@ pub const StepRecord = struct {
     text: Json,
 };
 
-/// A workflow that a process holds. `claim` fills it.
+/// A workflow that a process holds. `claim` fills it, but keeps the slice `steps`.
 pub const Record = struct {
     kind: Kind,
     id: Uuid,
@@ -168,7 +171,8 @@ pub const Record = struct {
     last_step_ms: u64,
     last_error: ErrorName,
     step_count: u32,
-    steps: [limits.steps_max]StepRecord,
+    /// The engine gives the memory. The first `step_count` steps have a value, in any order.
+    steps: []StepRecord,
 
     pub fn lease(record: *const Record) Lease {
         return .{ .kind = record.kind.slice(), .id = record.id, .fence = record.fence };
