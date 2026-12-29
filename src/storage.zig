@@ -10,7 +10,8 @@
 //!   claim          One process gets the workflow, with a fence that is one more than the last. It gives
 //!                  only a kind and a version that are in `ClaimRequest.registered_workflows`, and no more than
 //!                  `Record.steps.len` steps. For a workflow with more, it gives
-//!                  `error.TooManySteps`, before or after it saves the new lease.
+//!                  `error.TooManySteps`, before or after it saves the new lease. The steps are in the order in which
+//!                  they were saved, also when the clock of a process was wrong.
 //!   save_step      The first save of a step wins, and an old fence is refused. A save sets `retries` and
 //!                  `failed_attempts` to zero, clears `last_error`, and sets `last_step_ms`.
 //!   retry          An old fence is refused.
@@ -171,7 +172,8 @@ pub const Record = struct {
     last_step_ms: u64,
     last_error: ErrorName,
     step_count: u32,
-    /// The engine gives the memory. The first `step_count` steps have a value, in any order.
+    /// The engine gives the memory. The first `step_count` steps have a value, in the order
+    /// in which they were saved, because each run gives them to the function in that order.
     steps: []StepRecord,
 
     pub fn lease(record: *const Record) Lease {

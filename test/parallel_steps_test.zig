@@ -302,15 +302,14 @@ test "a lease renewal without an answer does not hold up a save until the lease 
     try std.testing.expectEqual(0, world.events.get(.lease_lost));
 }
 
-test "a workflow that waits for none of its steps leaves, and runs again" {
+test "a workflow that stops polling a step pauses, and runs again" {
     var case: Case = undefined;
     try case.init(shop_module.DroppedStep, .{ .steps = 0 });
     defer case.deinit();
     const world = &case.shop.world;
     world.unanswered = key_of(1);
-    // The next try of step 1 is due before the save of step 2 ends.
-    case.shop.storage.delays_ms.set(.save_step, 5_000);
     try case.shop.round_until(&case.engine, .claimed, 2);
+    try std.testing.expectEqualStrings("StepNotAwaited", (try case.shop.saved(shop_module.DroppedStep, id(1))).last_error.slice());
 }
 
 test "a step that starts another one is not saved when it ends without it" {
@@ -332,22 +331,6 @@ test "a step that runs long does not hide the error that pauses its workflow" {
     try case.shop.round_until(&case.engine, .stuck, 1);
     try std.testing.expectEqualStrings("TooManySteps", world.last_error.slice());
     try std.testing.expectEqual(id(2), world.last_step);
-}
-
-test "a step that the workflow no longer waits for does not make the engine spin" {
-    var case: Case = undefined;
-    try case.init(shop_module.DroppedStep, .{ .steps = 2 });
-    defer case.deinit();
-    const world = &case.shop.world;
-    world.unanswered = key_of(1);
-    world.slow = .{ .key = key_of(2), .until_ms = world.now_ms + 1_000_000 };
-    try case.shop.round_until(&case.engine, .retry_scheduled, 1);
-    var urgent_polls: u32 = 0;
-    for (0..100) |_| {
-        world.now_ms += 10;
-        urgent_polls += @intFromBool(case.engine.poll(world.now_ms) <= world.now_ms);
-    }
-    try std.testing.expect(urgent_polls <= 1);
 }
 
 /// Without an event to wait for, the engine stops during the lease renewal.

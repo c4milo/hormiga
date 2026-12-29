@@ -4,4 +4,5 @@
 SELECT name, step_id, result, error_name
 FROM hormiga_steps
 WHERE kind = $1 AND workflow_id = $2
+ORDER BY finished
 LIMIT $3

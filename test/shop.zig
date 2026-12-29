@@ -21,6 +21,15 @@ pub const NestedStep = hormiga.Workflow("nested step", 1, workflows.nested_step)
 pub const NestedStepsInParallel = hormiga.Workflow("nested steps in parallel", 1, workflows.nested_steps_in_parallel);
 pub const UnfinishedInnerStep = hormiga.Workflow("unfinished inner step", 1, workflows.unfinished_inner_step);
 pub const DroppedStep = hormiga.Workflow("dropped step", 1, workflows.dropped_step);
+pub const UnawaitedStep = hormiga.Workflow("unawaited step", 1, workflows.unawaited_step);
+pub const UnawaitedStepBeforeAnother = hormiga.Workflow("unawaited step before another", 1, workflows.unawaited_step_before_another);
+pub const UnawaitedStepForever = hormiga.Workflow("unawaited step forever", 1, workflows.unawaited_step_forever);
+pub const SkippedStep = hormiga.Workflow("skipped step", 1, workflows.skipped_step);
+pub const MovedStep = hormiga.Workflow("moved step", 1, workflows.moved_step);
+pub const BorrowedStep = hormiga.Workflow("borrowed step", 1, workflows.borrowed_step);
+pub const SharedName = hormiga.Workflow("shared name", 1, workflows.shared_name);
+pub const Race = hormiga.Workflow("race", 1, workflows.race);
+pub const LateRace = hormiga.Workflow("late race", 1, workflows.late_race);
 pub const OneNameBuffer = hormiga.Workflow("one name buffer", 1, workflows.one_name_buffer);
 pub const NoStep = hormiga.Workflow("no step", 1, workflows.no_step);
 
@@ -29,6 +38,8 @@ pub const Shop = ShopOn(MemoryBacking);
 pub const Engine = Shop.Engine;
 /// A process that was not upgraded.
 pub const OldEngine = hormiga.Engine(Shop.Storage, &.{ShipOrder});
+/// A process with a changed workflow that did not get a new version.
+pub const ChangedEngine = hormiga.Engine(Shop.Storage, &.{hormiga.Workflow("count", 1, workflows.count_without_first)});
 
 pub const order: workflows.Order = .{ .customer = "Ana \"Hormiga\"", .parcels = "ab" };
 pub const id = workflows.parcel_id;
@@ -115,6 +126,15 @@ pub fn ShopOn(comptime Backing: type) type {
             NestedStepsInParallel,
             OneNameBuffer,
             DroppedStep,
+            UnawaitedStep,
+            UnawaitedStepBeforeAnother,
+            UnawaitedStepForever,
+            SkippedStep,
+            MovedStep,
+            BorrowedStep,
+            SharedName,
+            Race,
+            LateRace,
             UnfinishedInnerStep,
             NoStep,
         });

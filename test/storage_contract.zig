@@ -72,8 +72,9 @@ pub fn Contract(comptime Storage: type) type {
             return since(claimed, self.epoch_ms);
         }
 
+        /// A step with an ID is saved after the one without, by a clock that is behind.
         pub fn save(self: Self, lease: storage.Lease, id: ?hormiga.Uuid, text: []const u8) !storage.Saved {
-            return self.wait(self.storage.save_step(lease, .{ .name = "charge", .id = id, .ending = .failed, .text = text, .now_ms = self.epoch_ms + 20 }));
+            return self.wait(self.storage.save_step(lease, .{ .name = "charge", .id = id, .ending = .failed, .text = text, .now_ms = self.epoch_ms + if (id == null) @as(u64, 20) else 15 }));
         }
 
         fn retry(self: Self, lease: storage.Lease, due_ms: u64) !storage.LeaseStatus {
@@ -184,16 +185,17 @@ fn check_too_many_steps(comptime Storage: type, contract: Contract(Storage), rec
     try std.testing.expectError(error.TooManySteps, contract.claim(400, record));
 }
 
-/// A save clears the counts, and the steps come back as they were saved first.
+/// A save clears the counts, and the steps come back as they were saved first, in the order of the saves.
 fn check_steps(record: *const storage.Record, epoch_ms: u64) !void {
     try std.testing.expectEqual(0, record.retries);
     try std.testing.expectEqual(0, record.failed_attempts);
     try std.testing.expectEqualStrings("", record.last_error.slice());
-    try std.testing.expectEqual(epoch_ms + 20, record.last_step_ms);
+    try std.testing.expectEqual(epoch_ms + 15, record.last_step_ms);
     try std.testing.expectEqual(2, record.step_count);
-    for (record.steps[0..2]) |*step| {
+    for (record.steps[0..2], [_]?hormiga.Uuid{ null, .nil }, [_][]const u8{ "Two", "Four" }) |*step, id, text| {
+        try std.testing.expectEqual(id, step.id);
         try std.testing.expectEqualStrings("charge", step.name.slice());
         try std.testing.expectEqual(.failed, step.ending);
-        try std.testing.expectEqualStrings(if (step.id == null) "Two" else "Four", step.text.slice());
+        try std.testing.expectEqualStrings(text, step.text.slice());
     }
 }

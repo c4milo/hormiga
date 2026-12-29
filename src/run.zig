@@ -24,10 +24,12 @@ pub fn Run(comptime TerminalErrors: type) type {
         progress: *Progress,
 
         /// Waits for `call`, unless an earlier run has saved its result. `name` is unique in the workflow,
-        /// has 64 bytes or fewer, and no slash. A step cannot start inside another one.
+        /// has 64 bytes or fewer, and no slash. The call of a step cannot start another step or wait for one:
+        /// the workflow pauses with `StepInsideStep`.
         ///
-        /// Several steps can run at the same time. Wait for each one until it ends, and do not move it after its first
-        /// poll. Each try starts with a copy of `call`, so keep the state of a try in `call` itself.
+        /// Several steps can run at the same time. In each poll of the workflow, poll each step that has started and has
+        /// not ended, and do not move it. Otherwise the workflow pauses with `StepNotAwaited` or `StepMoved`. Each try
+        /// starts with a copy of `call`, so keep the state of a try in `call` itself.
         pub fn step(run: *Self, name: []const u8, call: anytype) Step(TerminalErrors, @TypeOf(call)) {
             return .{ .state = .{ .progress = run.progress, .name = name, .id = null }, .new_call = call };
         }
@@ -39,7 +41,8 @@ pub fn Run(comptime TerminalErrors: type) type {
 
         /// A text that is the same each time that this step runs, and that no other step has. Give it to
         /// a service that takes idempotency keys. Only the call of a step may ask for it,
-        /// and only inside `wait_poll` or `wait_stop`, because several steps can run. The text lives as long as that call.
+        /// and only inside `wait_poll` or `wait_stop`, because several steps can run. Anywhere else it is a panic. The
+        /// text lives as long as that call.
         pub fn key(run: *Self) []const u8 {
             return run.progress.key();
         }
