@@ -14,6 +14,7 @@ pub const ShipOrder2 = hormiga.Workflow("ship order", 2, workflows.ship_order_2)
 pub const Count = hormiga.Workflow("count", 1, workflows.count);
 pub const CountInParallel = hormiga.Workflow("count in parallel", 1, workflows.count_in_parallel);
 pub const SameNameInParallel = hormiga.Workflow("same name in parallel", 1, workflows.same_name_in_parallel);
+pub const SameNameLate = hormiga.Workflow("same name late", 1, workflows.same_name_late);
 pub const SameName = hormiga.Workflow("same name", 1, workflows.same_name);
 pub const NamedStep = hormiga.Workflow("named step", 1, workflows.named_step);
 pub const NestedStep = hormiga.Workflow("nested step", 1, workflows.nested_step);
@@ -107,6 +108,7 @@ pub fn ShopOn(comptime Backing: type) type {
             Count,
             CountInParallel,
             SameNameInParallel,
+            SameNameLate,
             SameName,
             NamedStep,
             NestedStep,

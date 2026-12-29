@@ -73,6 +73,10 @@ fn one_step(world: *World, run: *Run, index: u8) Error!void {
     try await(run.step_for("step", parcel_id(index), world.act(run, 1)));
 }
 
+fn repeated_step(world: *World, run: *Run, index: u8) Error!void {
+    for (0..2) |_| try await(run.step_for("step", parcel_id(index), world.act(run, 1)));
+}
+
 /// Writes the names of all steps to the same bytes.
 pub fn one_name_buffer(world: *World, run: *Run, _: Count) Error!void {
     var name: [1]u8 = undefined;
@@ -93,6 +97,12 @@ fn lettered_step(world: *World, run: *Run, name: *[1]u8, letter: u8) Error!void 
 pub fn same_name_in_parallel(world: *World, run: *Run, _: Count) Error!void {
     var steps: [3]world_module.Call(one_step) = .{ one_step(world, run, 1), one_step(world, run, 2), one_step(world, run, 1) };
     try await(world_module.all(&steps));
+}
+
+/// Two branches at once. Each one does its step twice under one name, which is a mistake.
+pub fn same_name_late(world: *World, run: *Run, _: Count) Error!void {
+    var branches: [2]world_module.Call(repeated_step) = .{ repeated_step(world, run, 0), repeated_step(world, run, 1) };
+    try await(world_module.all(&branches));
 }
 
 /// Two steps with one name, which is a mistake.

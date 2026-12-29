@@ -163,9 +163,9 @@ pub const Record = struct {
     version: u32,
     fence: u64,
     input: Json,
-    /// The retries that were scheduled since the last finished step. They set how long the next wait is.
+    /// The most retries of one step, or the pauses by an error. They set how long the next wait is.
     retries: u32,
-    /// The tries that got no answer since the last finished step.
+    /// The most failed tries of one step, or the pauses by an error, since the last finished step.
     failed_attempts: u32,
     /// The time of the last finished step, or of the start.
     last_step_ms: u64,
