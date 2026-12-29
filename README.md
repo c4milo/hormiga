@@ -205,6 +205,37 @@ for (order.parcels) |parcel| {
 A name has 1 to 64 bytes and no slash. PostgreSQL and S3 also need it to be UTF-8 text, and PostgreSQL takes no zero
 byte. A step cannot start inside another step.
 
+### Run steps in parallel
+
+Several steps of one workflow can run at the same time. Put each one in a function of its own, and wait for all of
+those calls together. Hormiga has no function for this yet, so copy [all.zig](test/all.zig), which takes up to 255 calls:
+
+```zig
+fn send_one(shop: *Shop, run: *Run, parcel: hormiga.Uuid) Error!void {
+    _ = try await(run.step_for("send a parcel", parcel, shop.send_parcel(run, parcel)));
+}
+
+// In the workflow:
+var parcels: [3]all.Call(send_one) = undefined;
+for (&parcels, order.parcels) |*call, parcel| call.* = send_one(shop, run, parcel);
+try await(all.all(&parcels));
+```
+
+- At most 16 steps of a workflow run at once, and the others wait for their turn. `concurrent_steps_max` in the options
+  of the engine changes the number.
+- A terminal error or a failed try does not stop the other steps. A step without an answer is tried again while the others run. When no other
+  step runs or waits for its turn, the workflow leaves the process until the first of the next tries. Then each step
+  without a result is tried again, also one with a longer wait of its own.
+- An error that pauses the workflow, such as `StepNameUsedTwice`, starts no more steps. The workflow pauses when the
+  calls that already run have ended.
+- After a crash, a step with a saved result returns it. Each other step runs, even if its call had ended,
+  because its result was not saved.
+- Each try of a step starts with a copy of its call. Keep the state of a try, such as `is_sent`, in the call itself.
+- Call `run.key()` only inside `wait_poll` or `wait_stop` of a call. There Hormiga knows which step asks. The text lives
+  as long as the call, so a callback can use it later.
+- If you write your own `all`, wait until each step has ended, also after one of them gave an error. Do not move a step
+  in memory after its first poll.
+
 ### What an input or a result can be
 
 Hormiga saves both as JSON, from normal Zig types: booleans, enums, optionals, structs, arrays of a fixed length,
@@ -218,7 +249,8 @@ Hormiga runs your function more than once, so:
 1. Make each step safe to repeat. Send `run.key()` to services that take an
    [idempotency key](https://docs.stripe.com/api/idempotent_requests), so that they do the work once. For your own database, use a write that changes nothing the second time.
 2. Decide only from the input and from saved results. Read the time or make a random number inside a step.
-   Otherwise the next run can take another path than the first.
+   Otherwise the next run can take another path than the first. If steps run at the same time, do not decide by which
+   one ended first, because the next run can have another order.
 3. Do not undo work in `defer` or `errdefer`. They also run when the program stops.
 4. Do not return a secret from a step, or put one in the input. Both are saved as readable JSON.
 5. Give a changed workflow a new version. Register the old function beside the new one until no workflow of
@@ -277,8 +309,8 @@ If another version of the workflow saved a result of another type, `status` give
 | Event | What it tells you |
 | --- | --- |
 | `claimed`, `step_completed`, `step_failed`, `completed`, `failed` | Normal progress. `step_failed` means that a step ended with a terminal error, which the workflow can handle. `failed` means that the workflow ended with one |
-| `retry_scheduled` | A try gave no answer. The event has the error, the number of failed tries since the last finished step, and the next wait |
-| `stuck` | Too many tries, or too much time, without a finished step |
+| `retry_scheduled` | A try gave no answer. The event has the step, the error, the number of its failed tries since the workflow last finished a step, and the next wait |
+| `stuck` | A step had too many failed tries, or no step finished for too long |
 | `abandoned` | No running program claims the workflow. Often its kind or version is no longer registered |
 | `lease_lost` | This process lost its lease, because it renewed it too late. Another process can claim the workflow |
 | `storage_failed` | A storage call failed. Hormiga tries again by itself |
@@ -352,6 +384,7 @@ A failed query reaches `observe` as `storage_failed`, with one of these errors:
 | `DatabaseRefused` | The server refused the statement. Often a table is missing, or the user may not write to it |
 | `NotOnStandby` | The primary has the write, and no standby confirmed it |
 | `Malformed` | A person changed a row to something that Hormiga cannot read. It is the row whose `fence` grows while its `last_step` stays the same |
+| `TooManySteps` | A workflow has more saved steps than the engine takes. Give the engine a higher `steps_max`. Find the row as for `Malformed` |
 
 ## Keep workflows in S3
 
@@ -424,14 +457,15 @@ No measurement supports these numbers yet. They are in [limits.zig](src/limits.z
 | Limit | Value |
 | --- | --- |
 | Wait before a new try | 50 ms at first, doubled each time, up to 30 seconds. A random part, up to half, is taken off |
-| Stuck | After 10 failed tries, or 15 minutes without a finished step |
+| Stuck | After 10 failed tries of one step, or 15 minutes without a finished step |
 | Lease | 30 seconds |
-| Steps in one workflow | 64 |
+| Steps in one workflow | 64. `steps_max` in the options of the engine changes it. The storage in S3 has an option of the same name, which must be as high or higher. Raise both in every process before a workflow needs it. A workflow that starts more steps pauses with the error `TooManySteps` |
+| Steps of one workflow at once | 16. `concurrent_steps_max` in the options of the engine changes it |
 | One input or one result | 4 KiB of JSON |
 | One query to PostgreSQL | 5 seconds, with the wait for a connection. `Storage.timeout` changes it |
 | Poll of the storage by an idle engine | Every second. `storage_poll_interval_ms` in the options of the engine changes it |
-| Calls to S3 at once | 8, each with about 640 KiB. One more waits. `calls_max` changes it, to 3 or more |
-| Memory | About 540 KiB for each workflow that runs at the same time, 16 of them by default |
+| Calls to S3 at once | 8, each with about 640 KiB, and about 9 KiB more for each step over 64 in its `steps_max`. One more waits. `calls_max` changes it, to 3 or more |
+| Memory | About 540 KiB for each workflow that runs at the same time, 16 of them by default. Each step over 64 in `steps_max` adds about 8 KiB to each |
 
 ## Write a storage
 
@@ -450,7 +484,8 @@ overwrite the work of the next one.
 - makes each storage call of the workflow fail, before its work and after it;
 - lets a process sleep past its lease, and wakes it after another one has gone on;
 - lets two processes take turns, with a clock that jumps, in 300 random orders;
-- gives the engine a storage that answers late, and a step that never answers.
+- gives the engine a storage that answers late, and a step that never answers;
+- does the first four again with a workflow whose steps run in parallel.
 
 After each crash and each failure, the saved result must match what the outside services did.
 

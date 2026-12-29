@@ -3,7 +3,7 @@
 //! The storage holds one workflow in any state, with one saved step or none. Each proof makes one call, which
 //! can be any, with any fence and any time. What holds for one call from any state holds for any number of
 //! calls. The kind, the ID and the name of the step are fixed, and a text has one byte.
-//! The limits of a JSON text and of the steps are smaller here, as build/prove.zig says.
+//! The limit of a JSON text is smaller here, as build/prove.zig says.
 const sapo = @import("sapo");
 const storage = @import("storage.zig");
 const Memory = @import("memory/memory.zig").Memory;
@@ -37,6 +37,7 @@ const Seen = struct {
 var workflows: [1]Workflow = undefined;
 var steps: [1]@typeInfo(@FieldType(Memory, "steps")).pointer.child = undefined;
 var record: storage.Record = undefined;
+var record_steps: [1]storage.StepRecord = undefined;
 
 fn any_state(step_count: u1) Memory {
     workflows[0] = .{
@@ -132,6 +133,7 @@ pub const proof_end_keeps_what_is_saved_options: sapo.Options = write_options;
 pub fn proof_a_claim_gives_a_higher_fence() void {
     var memory = any_state(sapo.any(u1));
     const before: Seen = .of(&memory);
+    record.steps = &record_steps;
     var call = memory.claim(.{ .registered_workflows = &registered, .now_ms = sapo.any(u64), .lease_until_ms = sapo.any(u64) }, &record);
     const claimed = (call.wait_poll().? catch unreachable) == .claimed;
     const after: Seen = .of(&memory);

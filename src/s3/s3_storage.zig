@@ -19,6 +19,9 @@ pub fn Storage(comptime Client: type) type {
         const Self = @This();
 
         shared: call_module.Shared,
+        /// The documents of all exchanges.
+        document_bytes: []u8,
+        steps_max: usize,
 
         pub const Error = exchange_module.Error;
 
@@ -32,8 +35,12 @@ pub fn Storage(comptime Client: type) type {
             /// From a random source, and another one in each process and at each start. Two processes with one seed could
             /// both claim one workflow.
             seed: u64,
-            /// The most calls at once, `limits.calls_min` or more. Each takes about 640 KiB, and one more call waits.
+            /// The most calls at once, `limits.calls_min` or more. Each takes about 640 KiB with the default `steps_max`,
+            /// and one more call waits.
             calls_max: usize = 8,
+            /// The most steps of one workflow, as many as the engine takes or more. Each takes about 9 KiB in each
+            /// call. Every save writes the whole object of the workflow again.
+            steps_max: usize = hormiga.limits.steps_max,
         };
 
         pub const InitError = error{
@@ -48,19 +55,28 @@ pub fn Storage(comptime Client: type) type {
             std.debug.assert(options.calls_max >= limits.calls_min);
             if (options.prefix.len > limits.prefix_bytes_max) return error.PrefixTooLong;
             const exchanges = try gpa.alloc(exchange_module.Exchange, options.calls_max);
-            for (exchanges) |*exchange| {
+            errdefer gpa.free(exchanges);
+            const each_len = limits.document_bytes(options.steps_max);
+            const document_bytes = try gpa.alloc(u8, options.calls_max * each_len);
+            for (exchanges, 0..) |*exchange, index| {
+                exchange.document.bytes = document_bytes[index * each_len ..][0..each_len];
                 exchange.is_acquired = false;
                 exchange.state = .idle;
             }
-            return .{ .shared = .{
-                .store = .{ .context = options.client, .send = send, .endpoint = options.endpoint, .prefix = options.prefix },
-                .exchanges = exchanges,
-                .seed = options.seed,
-            } };
+            return .{
+                .shared = .{
+                    .store = .{ .context = options.client, .send = send, .endpoint = options.endpoint, .prefix = options.prefix },
+                    .exchanges = exchanges,
+                    .seed = options.seed,
+                },
+                .document_bytes = document_bytes,
+                .steps_max = options.steps_max,
+            };
         }
 
         /// The client must have no request of the storage left.
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
+            gpa.free(self.document_bytes);
             gpa.free(self.shared.exchanges);
             self.* = undefined;
         }

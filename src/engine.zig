@@ -10,6 +10,7 @@ const Event = @import("event.zig").Event;
 const Execution = @import("execution.zig").Execution;
 const Job = @import("workflow.zig").Job;
 const Scheduler = @import("scheduler.zig").Scheduler;
+const RunMemory = @import("progress.zig").Memory;
 
 /// `workflows` are types that `Workflow` made. One kind can be there with several versions.
 pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
@@ -28,8 +29,15 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
         pub const Options = struct {
             context: Context,
             storage: *Storage,
-            /// The most workflows that run at once in this process. Each takes about 540 KiB.
+            /// The most workflows that run at once in this process. Each takes about 540 KiB with the default `steps_max`.
             concurrent_workflows_max: usize = 16,
+            /// The most steps of one workflow. Each takes about 8 KiB for each of `concurrent_workflows_max`. The engine
+            /// cannot run a saved workflow with more steps, and gets `TooManySteps`. So raise the number in each process
+            /// before a workflow needs it, and do not lower it while such a workflow is unfinished.
+            steps_max: usize = limits.steps_max,
+            /// The most steps of one workflow that run at once. A workflow can start more, and the others wait. A step that
+            /// waits for a new try does not count.
+            concurrent_steps_max: usize = limits.concurrent_steps_max,
             /// From a random source, and another one in each process. It spreads the tries.
             seed: u64,
             /// From `stdx.platform.CpuFeatures.detect()`, once when the program starts.
@@ -57,6 +65,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             claim: ClaimCall,
             find_abandoned: FindAbandonedCall,
             memories: []Memory,
+            run_memory: RunMemory,
         };
 
         const registered = registered_of(workflows);
@@ -69,15 +78,19 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
         /// Allocates all that the engine ever uses.
         pub fn init(gpa: std.mem.Allocator, options: Options) error{OutOfMemory}!Self {
             std.debug.assert(options.concurrent_workflows_max > 0 and options.storage_poll_interval_ms > 0);
+            std.debug.assert(options.steps_max > 0 and options.concurrent_steps_max > 0);
+            if (@hasField(Storage, "steps_max")) std.debug.assert(options.steps_max <= options.storage.steps_max);
             const home = try gpa.create(Home);
             errdefer gpa.destroy(home);
             const executions = try gpa.alloc(Execution, options.concurrent_workflows_max);
             errdefer gpa.free(executions);
             const memories = try gpa.alloc(Memory, options.concurrent_workflows_max);
-            for (executions, memories) |*execution, *memory| {
+            errdefer gpa.free(memories);
+            const run_memory: RunMemory = try .init(gpa, options.concurrent_workflows_max, options.steps_max);
+            for (executions, memories, 0..) |*execution, *memory, index| {
                 memory.write = .{ .storage = options.storage };
                 memory.renew_lease = .{ .storage = options.storage };
-                execution.init(&home.scheduler.shared, &memory.job, memory.write.port(), memory.renew_lease.port());
+                execution.init(&home.scheduler.shared, .{ .job = &memory.job, .run = run_memory.part(index, options.steps_max) }, memory.write.port(), memory.renew_lease.port());
             }
             home.storage = options.storage;
             home.context = options.context;
@@ -85,12 +98,14 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
             home.claim = .{ .storage = options.storage };
             home.find_abandoned = .{ .storage = options.storage };
             home.memories = memories;
+            home.run_memory = run_memory;
             home.scheduler = .{
                 .shared = .{
                     .context = @ptrCast(options.context),
                     .listener = .{ .context = home, .on_event = on_event },
                     .features = options.features,
                     .seed = options.seed,
+                    .concurrent_steps_max = options.concurrent_steps_max,
                 },
                 .executions = executions,
                 .registered_workflows = &registered,
@@ -105,6 +120,7 @@ pub fn Engine(comptime Storage: type, comptime workflows: []const type) type {
         /// Call `stop` and poll until `is_idle` first. If not, a call of the storage may still use the
         /// memory, and each workflow waits until its lease ends.
         pub fn deinit(engine: *Self, gpa: std.mem.Allocator) void {
+            engine.home.run_memory.deinit(gpa);
             gpa.free(engine.home.scheduler.executions);
             gpa.free(engine.home.memories);
             gpa.destroy(engine.home);

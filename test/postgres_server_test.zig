@@ -5,6 +5,7 @@ const hormiga = @import("hormiga");
 const trompa = @import("trompa");
 const test_queries = @import("postgres_queries.zig");
 const programs = @import("postgres_program.zig");
+const storage_contract = @import("storage_contract.zig");
 
 const storage = hormiga.storage;
 const Program = programs.Program;
@@ -75,14 +76,11 @@ fn hold_up(call: anytype) !void {
     return error.NeverHeldUp;
 }
 
-fn new_records() !*[2]storage.Record {
-    return gpa.create([2]storage.Record);
-}
-
 test "two processes that claim at once get two workflows" {
     var storages = try open_both();
-    const records = try new_records();
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     try start(&storages[0], slow_id, 10);
     try start(&storages[0], other_id, 20);
     try sleep_in("UPDATE", "hormiga_workflows", "id");
@@ -99,8 +97,9 @@ test "two processes that claim at once get two workflows" {
 
 test "the workflow that is due first is claimed first" {
     var storages = try open_both();
-    const records = try new_records();
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     try start(&storages[0], other_id, 20);
     try start(&storages[0], slow_id, 10);
     var claim = storages[1].claim(request_at(30), &records[0]);
@@ -110,8 +109,9 @@ test "the workflow that is due first is claimed first" {
 
 test "a save that waits for a new lease is refused" {
     var storages = try open_both();
-    const records = try new_records();
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     try start(&storages[0], slow_id, 10);
     var claim = storages[0].claim(request_at(10), &records[0]);
     try std.testing.expectEqual(.claimed, try finish(first, &claim));
@@ -129,8 +129,9 @@ test "a save that waits for a new lease is refused" {
 
 test "no process claims a workflow while a step of it is saved" {
     var storages = try open_both();
-    const records = try new_records();
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     try start(&storages[0], slow_id, 10);
     var claim = storages[0].claim(request_at(10), &records[0]);
     try std.testing.expectEqual(.claimed, try finish(first, &claim));
@@ -149,8 +150,9 @@ test "no process claims a workflow while a step of it is saved" {
 
 test "a connection that ends in a save saves nothing, and the next save works" {
     var storages = try open_both();
-    const records = try new_records();
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     try start(&storages[0], slow_id, 10);
     var claim = storages[0].claim(request_at(10), &records[0]);
     try std.testing.expectEqual(.claimed, try finish(first, &claim));
@@ -178,8 +180,9 @@ test "a query that takes too long gives an error in time" {
     var storages = try open_both();
     try start(&storages[0], slow_id, 10);
     try sleep_in("UPDATE", "hormiga_workflows", "id");
-    const records = try new_records();
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     storages[0].timeout = .fromMilliseconds(100);
     var claim = storages[0].claim(request_at(10), &records[0]);
     try std.testing.expectError(error.DatabaseUnavailable, finish(first, &claim));
@@ -210,8 +213,9 @@ test "a call that the program stops still gives its result" {
 
 test "the largest workflow comes back whole" {
     var storages = try open_both();
-    const records = try new_records();
-    defer gpa.destroy(records);
+    const both: *storage_contract.TwoRecords = try .create();
+    defer gpa.destroy(both);
+    const records = &both.records;
     const text = "\"" ++ "a" ** (hormiga.limits.json_bytes_max - 2) ++ "\"";
     var is_new = storages[0].start(.{ .kind = kind, .id = slow_id, .version = 1, .input = text, .now_ms = 10 });
     try std.testing.expectEqual(.started, try finish(first, &is_new));
@@ -227,7 +231,7 @@ test "the largest workflow comes back whole" {
     try std.testing.expectEqual(.claimed, try finish(second, &next));
     try std.testing.expectEqualStrings(text, records[1].input.slice());
     try std.testing.expectEqual(hormiga.limits.steps_max, records[1].step_count);
-    for (&records[1].steps) |*step| {
+    for (records[1].steps) |*step| {
         try std.testing.expectEqualStrings(name, step.name.slice());
         try std.testing.expectEqualStrings(text, step.text.slice());
     }

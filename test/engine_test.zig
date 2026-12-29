@@ -10,20 +10,29 @@ const gpa = shop_module.gpa;
 const id = shop_module.id;
 
 /// A shop with one process and one workflow that has started.
-const Case = struct {
+pub const Case = struct {
     shop: Shop,
     engine: Engine,
 
-    fn init(case: *Case, comptime Workflow: type, input: Workflow.Input) !void {
+    pub const Limits = struct { steps_max: usize = limits.steps_max, concurrent_steps_max: usize = limits.concurrent_steps_max, storage_poll_interval_ms: u64 = limits.storage_poll_interval_ms };
+
+    pub fn init(case: *Case, comptime Workflow: type, input: Workflow.Input) !void {
+        return case.init_with(Workflow, input, .{});
+    }
+
+    pub fn init_with(case: *Case, comptime Workflow: type, input: Workflow.Input, engine_limits: Limits) !void {
         try case.shop.init();
         errdefer case.shop.deinit();
+        case.shop.steps_max = engine_limits.steps_max;
+        case.shop.concurrent_steps_max = engine_limits.concurrent_steps_max;
+        case.shop.storage_poll_interval_ms = engine_limits.storage_poll_interval_ms;
         case.shop.jump_ms_max = 1_000;
         case.engine = try case.shop.open(Engine, 2);
         errdefer case.engine.deinit(gpa);
         _ = try case.shop.start(&case.engine, Workflow, id(1), input);
     }
 
-    fn deinit(case: *Case) void {
+    pub fn deinit(case: *Case) void {
         case.engine.deinit(gpa);
         case.shop.deinit();
     }

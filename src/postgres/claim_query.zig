@@ -68,7 +68,7 @@ fn poll(claim: anytype) ?@TypeOf(claim.*).WaitResult {
         return .{ .none_due = due catch |err| return err };
     }
     const page = (claim.query.steps.wait_poll() orelse return null) catch |err| return err;
-    if (page.is_more) return error.Malformed;
+    if (page.is_more) return error.TooManySteps;
     claim.record.step_count = @intCast(page.count);
     return .claimed;
 }
@@ -109,8 +109,8 @@ fn ask_steps(claim: anytype) void {
     claim.query = .{ .steps = .init(claim.client, .{
         .kind = claim.record.kind.slice(),
         .workflow_id = rows.uuid_of(claim.record.id),
-        .rows_max = hormiga.limits.steps_max + 1,
-    }, claim.options, &claim.record.steps) };
+        .rows_max = @intCast(claim.record.steps.len + 1),
+    }, claim.options, claim.record.steps) };
 }
 
 fn ask_next_due(claim: anytype) void {

@@ -9,11 +9,18 @@ pub const World = world_module.World;
 pub const Uuid = world_module.Uuid;
 
 pub const ShipOrder = hormiga.Workflow("ship order", 1, workflows.ship_order);
+pub const ShipOrderInParallel = hormiga.Workflow("ship order in parallel", 1, workflows.ship_order_in_parallel);
 pub const ShipOrder2 = hormiga.Workflow("ship order", 2, workflows.ship_order_2);
 pub const Count = hormiga.Workflow("count", 1, workflows.count);
+pub const CountInParallel = hormiga.Workflow("count in parallel", 1, workflows.count_in_parallel);
+pub const SameNameInParallel = hormiga.Workflow("same name in parallel", 1, workflows.same_name_in_parallel);
 pub const SameName = hormiga.Workflow("same name", 1, workflows.same_name);
 pub const NamedStep = hormiga.Workflow("named step", 1, workflows.named_step);
 pub const NestedStep = hormiga.Workflow("nested step", 1, workflows.nested_step);
+pub const NestedStepsInParallel = hormiga.Workflow("nested steps in parallel", 1, workflows.nested_steps_in_parallel);
+pub const UnfinishedInnerStep = hormiga.Workflow("unfinished inner step", 1, workflows.unfinished_inner_step);
+pub const DroppedStep = hormiga.Workflow("dropped step", 1, workflows.dropped_step);
+pub const OneNameBuffer = hormiga.Workflow("one name buffer", 1, workflows.one_name_buffer);
 pub const NoStep = hormiga.Workflow("no step", 1, workflows.no_step);
 
 /// The tests of the engine use the storage in memory.
@@ -93,13 +100,31 @@ pub fn ShopOn(comptime Backing: type) type {
     return struct {
         const Self = @This();
         pub const Storage = FragileStorage(Backing.Inner);
-        pub const Engine = hormiga.Engine(Storage, &.{ ShipOrder, ShipOrder2, Count, SameName, NamedStep, NestedStep, NoStep });
+        pub const Engine = hormiga.Engine(Storage, &.{
+            ShipOrder,
+            ShipOrderInParallel,
+            ShipOrder2,
+            Count,
+            CountInParallel,
+            SameNameInParallel,
+            SameName,
+            NamedStep,
+            NestedStep,
+            NestedStepsInParallel,
+            OneNameBuffer,
+            DroppedStep,
+            UnfinishedInnerStep,
+            NoStep,
+        });
 
         backing: Backing,
         world: World = .{},
         storage: Storage = undefined,
         /// The time until an outside service answers. The engine may ask for a later poll than that.
         jump_ms_max: u64 = 20,
+        steps_max: usize = hormiga.limits.steps_max,
+        concurrent_steps_max: usize = hormiga.limits.concurrent_steps_max,
+        storage_poll_interval_ms: u64 = hormiga.limits.storage_poll_interval_ms,
 
         pub fn init(shop: *Self) !void {
             shop.* = .{ .backing = undefined };
@@ -117,6 +142,9 @@ pub fn ShopOn(comptime Backing: type) type {
                 .context = &shop.world,
                 .storage = &shop.storage,
                 .concurrent_workflows_max = concurrent_workflows_max,
+                .steps_max = shop.steps_max,
+                .concurrent_steps_max = shop.concurrent_steps_max,
+                .storage_poll_interval_ms = shop.storage_poll_interval_ms,
                 .seed = shop.world.now_ms,
                 .features = .target(),
                 .observe = World.observe,

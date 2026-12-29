@@ -243,11 +243,11 @@ fn write_record(record: *storage.Record, name: *const Name, head: *const Head, s
     record.last_error = storage.ErrorName.from(head.last_error).?;
     record.step_count = 0;
     var each = steps;
-    for (&record.steps) |*step| {
+    for (record.steps) |*step| {
         if (!try each.next(step)) return;
         record.step_count += 1;
     }
-    if (each.rest.len > 0) return error.Malformed;
+    if (each.rest.len > 0) return error.TooManySteps;
 }
 
 /// Reads each unfinished workflow, because the one that has been due for the longest time can be the last.

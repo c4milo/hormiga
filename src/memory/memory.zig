@@ -42,8 +42,9 @@ pub const Memory = struct {
     steps: []Step,
     step_count: usize = 0,
 
-    /// `NoSpaceLeft` says that `Options.workflows_max` or `Options.steps_max` is reached.
-    pub const Error = error{NoSpaceLeft};
+    /// `NoSpaceLeft` says that `Options.workflows_max` or `Options.steps_max` is reached. `TooManySteps` says
+    /// that a workflow has more saved steps than the engine's `steps_max`.
+    pub const Error = error{ NoSpaceLeft, TooManySteps };
 
     const ClaimArguments = struct { storage.ClaimRequest, *storage.Record };
     const SaveArguments = struct { storage.Lease, storage.Step };
@@ -154,6 +155,7 @@ pub const Memory = struct {
         record.step_count = 0;
         for (memory.steps[0..memory.step_count]) |*step| {
             if (step.workflow != index) continue;
+            if (record.step_count == record.steps.len) return error.TooManySteps;
             record.steps[record.step_count] = step.record;
             record.step_count += 1;
         }

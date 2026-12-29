@@ -7,8 +7,10 @@ const storage = @import("storage.zig");
 const storage_port = @import("storage_port.zig");
 const event_module = @import("event.zig");
 const Job = @import("workflow.zig").Job;
-const Progress = @import("progress.zig").Progress;
+const progress_module = @import("progress.zig");
+const step_state = @import("step_state.zig");
 
+const Progress = progress_module.Progress;
 const Event = event_module.Event;
 const RenewLeasePort = storage_port.Port(storage_port.RenewLease, storage.LeaseStatus);
 const WritePort = storage_port.Port(storage_port.Write, storage.Saved);
@@ -20,6 +22,7 @@ pub const Shared = struct {
     listener: event_module.Listener,
     features: stdx.platform.CpuFeatures,
     seed: u64,
+    concurrent_steps_max: usize,
     /// The program ends, so each workflow goes to another process.
     stopping: bool = false,
 };
@@ -29,19 +32,31 @@ const Departure = union(enum) {
     end: storage.Ending,
     /// It goes on later, for this reason.
     pause: anyerror,
+    /// It goes on at `try_at_ms`, when a step of it has its next try.
+    wait: struct { err: anyerror, is_reported: bool },
     /// Another process can go on at once.
     hand_over,
 };
 
 pub const Execution = struct {
     shared: *const Shared,
-    state: enum { free, runs, saves, stops, leaves, closes },
+    state: enum {
+        free,
+        /// The function runs, and its finished steps are saved.
+        runs,
+        /// The function was stopped, and has not ended yet.
+        stops,
+        /// The function has ended. Its last finished steps are saved.
+        drains,
+        leaves,
+        closes,
+    },
     job: Job,
     write: WritePort,
     renew_lease: RenewLeasePort,
 
     record: storage.Record,
-    strings: [limits.steps_max + 1][limits.json_bytes_max]u8,
+    memory: progress_module.Memory,
     /// The result of the workflow, or the name of its terminal error.
     outcome: storage.Json,
     progress: Progress,
@@ -53,6 +68,10 @@ pub const Execution = struct {
     lease_asked_ms: u64,
     /// Another process can have the workflow, or the storage failed. This one writes nothing more.
     is_lost: bool,
+    /// Another run saved a step that this one ran too, so this run must not go on with its own answer.
+    is_superseded: bool,
+    /// The step that the workflow waited for when it was stopped.
+    stopped_step: ?step_state.Names,
     /// When to say that the workflow is stuck.
     stuck_at_ms: u64,
     retry_delay_ms: u64,
@@ -60,11 +79,15 @@ pub const Execution = struct {
     /// The storage has the workflow again, and it is due at this time. The scheduler takes the value.
     due_ms: ?u64,
 
+    pub const Memory = struct { job: *anyopaque, run: progress_module.Memory };
+
     /// The buffers stay without a value: `begin` and the storage fill them.
-    pub fn init(execution: *Execution, shared: *const Shared, memory: *anyopaque, write: WritePort, renew_lease: RenewLeasePort) void {
+    pub fn init(execution: *Execution, shared: *const Shared, memory: Memory, write: WritePort, renew_lease: RenewLeasePort) void {
         execution.shared = shared;
         execution.state = .free;
-        execution.job = .{ .memory = memory, .calls = undefined };
+        execution.job = .{ .memory = memory.job, .calls = undefined };
+        execution.memory = memory.run;
+        execution.record.steps = memory.run.steps;
         execution.write = write;
         execution.renew_lease = renew_lease;
         execution.due_ms = null;
@@ -74,11 +97,17 @@ pub const Execution = struct {
     pub fn begin(execution: *Execution, calls: *const Job.Calls, now_ms: u64, lease_until_ms: u64) void {
         std.debug.assert(execution.state == .free and !execution.write.is_busy and !execution.renew_lease.is_busy);
         const record = &execution.record;
-        std.debug.assert(record.step_count <= limits.steps_max);
-        execution.progress = .{ .record = record, .features = execution.shared.features, .strings = &execution.strings };
+        std.debug.assert(record.steps.ptr == execution.memory.steps.ptr and record.step_count <= record.steps.len);
+        execution.progress = .init(record, &execution.memory, .{
+            .features = execution.shared.features,
+            .seed = execution.shared.seed,
+            .concurrent_steps_max = execution.shared.concurrent_steps_max,
+        });
         execution.lease_until_ms = lease_until_ms;
         execution.renew_at_ms = now_ms + limits.lease_renew_interval_ms;
         execution.is_lost = false;
+        execution.is_superseded = false;
+        execution.stopped_step = null;
         execution.stuck_at_ms = if (record.failed_attempts >= limits.stuck_failed_attempts) now_ms else record.last_step_ms + limits.stuck_ms;
         execution.due_ms = null;
         execution.emit(.{ .name = .claimed, .failed_attempts = record.failed_attempts });
@@ -108,90 +137,155 @@ pub const Execution = struct {
         if (now_ms < execution.stuck_at_ms) return;
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
         const record = &execution.record;
+        if (execution.progress.pause_error) |*pause| return execution.emit(.{
+            .name = .stuck,
+            .step = if (pause.step) |*step| step.name.slice() else "",
+            .step_id = if (pause.step) |step| step.id else null,
+            .error_name = @errorName(pause.err),
+            .failed_attempts = record.failed_attempts,
+        });
+        if (execution.progress.most_failed_step()) |step| if (step.has_failed()) return execution.emit_step(.stuck, step);
         execution.emit(.{ .name = .stuck, .failed_attempts = record.failed_attempts, .error_name = record.last_error.slice() });
     }
 
     fn advance(execution: *Execution, now_ms: u64) bool {
         return switch (execution.state) {
             .free => false,
-            .runs => execution.advance_run(),
-            .saves => execution.advance_save(now_ms),
-            .stops => execution.advance_stop(),
+            .runs => execution.advance_run(now_ms),
+            .stops => execution.advance_stop(now_ms),
+            .drains => execution.advance_drain(now_ms),
             .leaves => execution.advance_leave(now_ms),
             .closes => execution.advance_close(),
         };
     }
 
-    fn advance_run(execution: *Execution) bool {
-        if (execution.is_lost or execution.shared.stopping) return execution.stop_job(.hand_over);
+    /// The function goes on while its finished steps are saved, because its other steps still run.
+    fn advance_run(execution: *Execution, now_ms: u64) bool {
+        execution.save_steps(now_ms);
+        if (execution.is_lost or execution.is_superseded or execution.shared.stopping) return execution.stop_job(.hand_over, names_of(execution.progress.oldest()));
+        const progress = &execution.progress;
+        progress.begin_poll(now_ms);
         if (execution.poll_job()) |ended| {
             execution.departure = if (ended) |ending| .{ .end = ending } else |err| .{ .pause = err };
-            execution.state = .leaves;
-            return true;
+            return execution.end_job();
         }
-        if (execution.progress.pause) |err| return execution.stop_job(.{ .pause = err });
-        if (execution.progress.save != .wanted) return false;
-        execution.state = .saves;
-        return true;
+        if (progress.is_stalled()) return execution.pause_job();
+        execution.report_retries();
+        return progress.can_start() or execution.can_begin_save(now_ms);
     }
 
     fn poll_job(execution: *Execution) ?anyerror!storage.Ending {
         return execution.job.calls.poll(execution.job.memory, &execution.progress, &execution.outcome);
     }
 
-    fn stop_job(execution: *Execution, departure: Departure) bool {
+    /// No step can go on now, so the workflow leaves until its next try.
+    fn pause_job(execution: *Execution) bool {
+        const progress = &execution.progress;
+        if (progress.pause_error) |pause| return execution.stop_job(.{ .pause = pause.err }, pause.step);
+        const waiting = progress.most_failed_step().?;
+        const is_reported = waiting.is_reported;
+        waiting.is_reported = true;
+        execution.report_retries();
+        const next_retry_ms = progress.next_retry_ms();
+        // Without a next try, the function no longer polls its steps.
+        execution.try_at_ms = if (next_retry_ms == std.math.maxInt(u64)) progress.now_ms else next_retry_ms;
+        execution.retry_delay_ms = execution.try_at_ms - progress.now_ms;
+        return execution.stop_job(.{ .wait = .{ .err = waiting.last_error, .is_reported = is_reported } }, waiting.names());
+    }
+
+    fn stop_job(execution: *Execution, departure: Departure, step: ?step_state.Names) bool {
         execution.departure = departure;
+        execution.stopped_step = step;
+        execution.progress.keep_counts();
         execution.progress.stopping = true;
         execution.job.calls.stop(execution.job.memory);
         execution.state = .stops;
         return true;
     }
 
-    fn advance_stop(execution: *Execution) bool {
+    fn advance_stop(execution: *Execution, now_ms: u64) bool {
+        execution.save_steps(now_ms);
         // The function ends with `error.Stopped` or with a late result. Neither leaves a trace.
-        if (execution.poll_job() == null) return false;
+        if (execution.poll_job() == null) return execution.can_begin_save(now_ms);
+        return execution.end_job();
+    }
+
+    fn end_job(execution: *Execution) bool {
+        // The steps lie in the memory of the function.
+        execution.progress.active = .{};
+        execution.state = .drains;
+        return true;
+    }
+
+    fn advance_drain(execution: *Execution, now_ms: u64) bool {
+        execution.save_steps(now_ms);
+        if (execution.write.is_busy) return false;
+        if (execution.has_save()) return execution.can_begin_save(now_ms);
         execution.state = .leaves;
         return true;
     }
 
-    fn advance_save(execution: *Execution, now_ms: u64) bool {
+    fn has_save(execution: *const Execution) bool {
+        return !execution.is_lost and !execution.is_superseded and execution.progress.has_unsaved();
+    }
+
+    /// Many saves in a row must not hold up the lease renewal, which can write the same object. But a renewal without an
+    /// answer must not hold up the saves until the lease ends, so they wait for `lease_renew_interval_ms` at most.
+    fn can_begin_save(execution: *const Execution, now_ms: u64) bool {
+        if (!execution.has_save() or execution.write.is_busy) return false;
+        return !execution.renew_lease.is_busy or now_ms >= execution.renew_at_ms;
+    }
+
+    /// Saves the finished steps one at a time, in the order in which they finished.
+    fn save_steps(execution: *Execution, now_ms: u64) void {
         const record = &execution.record;
-        const step = &record.steps[record.step_count];
-        if (!execution.write.is_busy) execution.write.begin(.{ .lease = record.lease(), .what = .{ .save_step = .{
-            .name = step.name.slice(),
-            .id = step.id,
-            .ending = step.ending,
-            .text = step.text.slice(),
-            .now_ms = now_ms,
-        } } });
-        const answer = execution.write.poll() orelse return false;
-        execution.state = .runs;
+        if (!execution.write.is_busy) {
+            if (!execution.can_begin_save(now_ms)) return;
+            const step = &record.steps[record.step_count];
+            execution.write.begin(.{ .lease = record.lease(), .what = .{ .save_step = .{
+                .name = step.name.slice(),
+                .id = step.id,
+                .ending = step.ending,
+                .text = step.text.slice(),
+                .now_ms = now_ms,
+            } } });
+        }
+        const answer = execution.write.poll() orelse return;
         const saved = answer catch |err| {
             // The save may have happened. The next run reads what the storage has.
             execution.is_lost = true;
-            execution.emit_failure(err);
-            return true;
+            const step = &record.steps[record.step_count];
+            return execution.emit(.{
+                .name = .storage_failed,
+                .step = step.name.slice(),
+                .step_id = step.id,
+                .error_name = @errorName(err),
+            });
         };
         switch (saved) {
             .saved => execution.end_step(now_ms),
-            // The first save wins, so this run must not go on with its own answer.
-            .exists => return execution.stop_job(.hand_over),
+            // The first save wins.
+            .exists => execution.is_superseded = true,
             .lost => execution.lose(),
         }
-        return true;
     }
 
     /// The storage has the step. This does to the record what the storage did to the workflow.
     fn end_step(execution: *Execution, now_ms: u64) void {
         const record = &execution.record;
-        const ending = record.steps[record.step_count].ending;
+        const step = &record.steps[record.step_count];
+        record.step_count += 1;
         record.retries = 0;
         record.failed_attempts = 0;
         record.last_error = .{};
         record.last_step_ms = now_ms;
+        execution.progress.forget_failures();
         execution.stuck_at_ms = now_ms + limits.stuck_ms;
-        execution.progress.save = .saved;
-        execution.emit(.{ .name = if (ending == .completed) .step_completed else .step_failed });
+        execution.emit(.{
+            .name = if (step.ending == .completed) .step_completed else .step_failed,
+            .step = step.name.slice(),
+            .step_id = step.id,
+        });
     }
 
     fn advance_leave(execution: *Execution, now_ms: u64) bool {
@@ -216,10 +310,10 @@ pub const Execution = struct {
 
     fn begin_leave(execution: *Execution, now_ms: u64) void {
         const record = &execution.record;
-        execution.try_at_ms = now_ms;
         switch (execution.departure) {
-            .hand_over => {},
-            .pause => |err| execution.count_pause(err),
+            .hand_over => execution.try_at_ms = now_ms,
+            .pause => |err| execution.count_pause(err, now_ms),
+            .wait => {},
             .end => |ending| return execution.write.begin(.{ .lease = record.lease(), .what = .{ .end = .{
                 .ending = ending,
                 .text = execution.outcome.slice(),
@@ -234,35 +328,36 @@ pub const Execution = struct {
         } } });
     }
 
-    /// A step that is only not ready yet is no failure.
-    fn count_pause(execution: *Execution, err: anyerror) void {
+    fn count_pause(execution: *Execution, err: anyerror, now_ms: u64) void {
         const record = &execution.record;
-        const is_failure = err != error.NotReady;
-        execution.retry_delay_ms = next_wait(record, execution.shared.seed);
-        execution.try_at_ms += execution.retry_delay_ms;
+        execution.retry_delay_ms = retry.delay_ms(record.retries, execution.progress.random(&record.id.bytes));
+        execution.try_at_ms = now_ms + execution.retry_delay_ms;
         record.retries +|= 1;
-        record.failed_attempts +|= @intFromBool(is_failure);
-        record.last_error = if (is_failure) .cut(@errorName(err)) else .{};
+        record.failed_attempts +|= @intFromBool(retry.is_failure(err));
+        record.last_error = retry.failure_name(err);
     }
 
     /// The storage has heard how the workflow leaves.
     fn end_leave(execution: *Execution) void {
+        if (execution.departure != .end) execution.due_ms = execution.try_at_ms;
         switch (execution.departure) {
-            .hand_over => execution.due_ms = execution.try_at_ms,
-            .pause => |err| {
-                execution.due_ms = execution.try_at_ms;
-                execution.emit(.{
-                    .name = .retry_scheduled,
-                    .error_name = @errorName(err),
-                    .failed_attempts = execution.record.failed_attempts,
-                    .retry_delay_ms = execution.retry_delay_ms,
-                });
-            },
+            .hand_over => {},
+            .pause => |err| execution.emit_pause(err),
+            .wait => |wait| if (!wait.is_reported) execution.emit_pause(wait.err),
             .end => |ending| execution.emit(switch (ending) {
                 .completed => .{ .name = .completed },
                 .failed => .{ .name = .failed, .error_name = execution.outcome.slice() },
             }),
         }
+    }
+
+    fn emit_pause(execution: *Execution, err: anyerror) void {
+        execution.emit(.{
+            .name = .retry_scheduled,
+            .error_name = @errorName(err),
+            .failed_attempts = execution.record.failed_attempts,
+            .retry_delay_ms = execution.retry_delay_ms,
+        });
     }
 
     fn advance_close(execution: *Execution) bool {
@@ -273,7 +368,7 @@ pub const Execution = struct {
 
     fn needs_lease(execution: *const Execution) bool {
         return switch (execution.state) {
-            .runs, .saves, .stops => !execution.is_lost,
+            .runs, .stops, .drains => !execution.is_lost,
             .free, .leaves, .closes => false,
         };
     }
@@ -309,17 +404,43 @@ pub const Execution = struct {
         execution.emit(.{ .name = .storage_failed, .error_name = @errorName(err) });
     }
 
-    /// Sends an event with the names of the workflow and of its step.
+    /// Reports each try without an answer once. A step whose tries reach the limit makes the workflow stuck.
+    fn report_retries(execution: *Execution) void {
+        var steps = execution.progress.active_steps();
+        while (steps.next()) |step| {
+            if (step.phase != .waits or step.is_reported) continue;
+            step.is_reported = true;
+            execution.emit_step(.retry_scheduled, step);
+            if (step.has_failed() and step.failed_attempts == limits.stuck_failed_attempts) execution.emit_step(.stuck, step);
+        }
+    }
+
+    fn emit_step(execution: *Execution, name: Event.Name, step: *const step_state.State) void {
+        execution.emit(.{
+            .name = name,
+            .step = step.name,
+            .step_id = step.id,
+            .error_name = @errorName(step.last_error),
+            .failed_attempts = step.failed_attempts,
+            .retry_delay_ms = if (name == .retry_scheduled) step.retry_delay_ms else 0,
+        });
+    }
+
+    /// Sends an event with the names of the workflow, and of the step that it waits for if the event names none.
     fn emit(execution: *Execution, event: Event) void {
         const record = &execution.record;
         var whole = event;
         whole.kind = record.kind.slice();
         whole.id = record.id;
         whole.version = record.version;
-        if (execution.progress.has_step) {
-            const step = &record.steps[record.step_count];
-            whole.step = step.name.slice();
-            whole.step_id = step.id;
+        if (whole.step.len == 0) {
+            if (execution.progress.oldest()) |step| {
+                whole.step = step.name;
+                whole.step_id = step.id;
+            } else if (execution.stopped_step) |*step| {
+                whole.step = step.name.slice();
+                whole.step_id = step.id;
+            }
         }
         execution.shared.listener.emit(whole);
     }
@@ -329,11 +450,14 @@ pub const Execution = struct {
         const never_ms = std.math.maxInt(u64);
         if (execution.state == .free) return never_ms;
         if (!execution.needs_lease()) return execution.stuck_at_ms;
-        const renew_at_ms = if (execution.renew_lease.is_busy) never_ms else execution.renew_at_ms;
-        return @min(execution.stuck_at_ms, execution.lease_until_ms, renew_at_ms);
+        // During a renewal, a save can wait for this time.
+        const has_waiting_save = execution.has_save() and !execution.write.is_busy;
+        const renew_at_ms = if (execution.renew_lease.is_busy and !has_waiting_save) never_ms else execution.renew_at_ms;
+        const retry_at_ms = if (execution.state == .runs) execution.progress.next_retry_ms() else never_ms;
+        return @min(execution.stuck_at_ms, execution.lease_until_ms, renew_at_ms, retry_at_ms);
     }
 };
 
-fn next_wait(record: *const storage.Record, seed: u64) u64 {
-    return retry.delay_ms(record.retries, stdx.hash.xxh64(.scalar, seed ^ record.fence, &record.id.bytes));
+fn names_of(step: ?*const step_state.State) ?step_state.Names {
+    return (step orelse return null).names();
 }

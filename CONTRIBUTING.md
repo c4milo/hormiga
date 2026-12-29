@@ -69,7 +69,7 @@ zig build prove -Dsapo
 | [src/engine.zig](src/engine.zig) | What a program makes: a storage, its workflows and the scheduler together |
 | [src/scheduler.zig](src/scheduler.zig) | The claim of due workflows, and the turn of each one |
 | [src/execution.zig](src/execution.zig) | One workflow in this process: its lease, its writes and its waits |
-| [src/run.zig](src/run.zig), [src/step.zig](src/step.zig) and [src/progress.zig](src/progress.zig) | The steps of a run |
+| [src/run.zig](src/run.zig), [src/step.zig](src/step.zig), [src/step_state.zig](src/step_state.zig) and [src/progress.zig](src/progress.zig) | The steps of a run |
 | [src/key.zig](src/key.zig) and [src/retry.zig](src/retry.zig) | The key of a step, and the wait before a new try |
 | `src/*_proofs.zig` | The proofs, for `zig build prove -Dsapo` |
 | [src/storage.zig](src/storage.zig) and [src/storage_port.zig](src/storage_port.zig) | What a storage must do, and how the engine calls it |
